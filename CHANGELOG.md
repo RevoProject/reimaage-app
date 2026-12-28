@@ -22,6 +22,7 @@ All notable changes to ReImaage will be documented in this file.
 - PSD import and export
 - Pinch zoom; the mobile menu now has the same functions as the desktop one
 - Offline use, bundled Inter font (no Google Fonts request)
+- Added images, favorites and uploaded fonts are remembered in this browser; right-click an image to remove it
 - Unit tests
 
 ### Changed

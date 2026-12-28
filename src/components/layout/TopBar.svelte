@@ -4,6 +4,7 @@
   import { ui } from '../../stores/ui.svelte';
   import { menuDefinitions, type MenuItem } from '../../data/menuDefinitions';
   import { runAction } from '../../services/actions';
+  import { addFonts } from '../../services/userFonts';
   import ColorPicker from '../editor/ColorPicker.svelte';
   import CommandSearch from './CommandSearch.svelte';
   import type { Command } from '../../services/commandSearch';
@@ -36,20 +37,7 @@
 
   function handleFontUpload(e: Event) {
     const input = e.target as HTMLInputElement;
-    if (!input.files) return;
-    for (const file of Array.from(input.files)) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const fontName = file.name.replace(/\.[^.]+$/, '');
-        const fontFace = new FontFace(fontName, reader.result as ArrayBuffer);
-        fontFace.load().then((loaded) => {
-          document.fonts.add(loaded);
-          editor.addLoadedFont(fontName);
-          editor.updateToolOption('text', 'fontFamily', fontName);
-        }).catch(() => ui.notify(`"${file.name}" is not a usable font.`, 'error'));
-      };
-      reader.readAsArrayBuffer(file);
-    }
+    addFonts(Array.from(input.files ?? []));
     input.value = '';
   }
 

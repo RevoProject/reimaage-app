@@ -49,7 +49,7 @@ SPDX identifier: `EUPL-1.2`
 | Frontend | Svelte 5 + TypeScript + Vite |
 | Rendering | Canvas2D (inline), WebGL2 architecture (future) |
 | Workers | Web Worker for filters and selections |
-| Persistence | IndexedDB (recovery), localStorage (UI state) |
+| Persistence | IndexedDB (recovery, added images and fonts), localStorage (UI state) |
 | Icons | Lucide Svelte |
 | Build | Vite + Svelte plugin |
 | PSD | ag-psd, loaded on first use |

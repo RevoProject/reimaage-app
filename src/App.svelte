@@ -4,6 +4,7 @@
   import MobileEditor from './components/layout/MobileEditor.svelte';
   import { registerKeyboardShortcuts, unregisterKeyboardShortcuts } from './services/keyboardShortcuts';
   import { loadState, saveState } from './services/persistenceService';
+  import { restoreFonts } from './services/userFonts';
   import { editor } from './stores/editor.svelte';
   import { ui } from './stores/ui.svelte';
   import { modals } from './stores/modals.svelte';
@@ -35,7 +36,7 @@
         layersOpen: ui.layersOpen,
         bottomBarOpen: ui.bottomBarOpen,
         historyOpen: ui.historyOpen,
-        // Uploaded fonts live only until the page is closed; remembering their names would be misleading.
+        // Uploaded fonts are stored with their files (userFonts.ts); only names of system fonts belong here.
         loadedFonts: editor.loadedFonts.filter(name => ![...document.fonts].some(f => f.family.replace(/["']/g, '') === name)),
       });
     }, 500);
@@ -63,6 +64,8 @@
       ui.historyOpen = saved.historyOpen ?? true;
       editor.loadedFonts = saved.loadedFonts;
     }
+
+    restoreFonts().catch(err => console.warn('[ReImaage] Stored fonts unavailable:', err));
 
     // Check for recovery data (async, non-blocking)
     import('./lib/persistence/projectRecovery').then(({ loadRecoveryData }) => {

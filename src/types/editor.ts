@@ -98,6 +98,7 @@ export interface AdjustmentItem {
 
 export interface Asset {
   id: string;
+  file: File;
   name: string;
   canvas: HTMLCanvasElement;
   width: number;

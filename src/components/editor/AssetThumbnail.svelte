@@ -1,9 +1,11 @@
 <script lang="ts">
   import { Star } from '@lucide/svelte';
+  import ContextMenu from './ContextMenu.svelte';
   import type { Asset } from '../../types/editor';
 
-  let { asset, onadd, onfavorite }: { asset: Asset; onadd: () => void; onfavorite: () => void } = $props();
+  let { asset, onadd, onfavorite, onremove }: { asset: Asset; onadd: () => void; onfavorite: () => void; onremove: () => void } = $props();
 
+  let menu = $state<{ x: number; y: number } | null>(null);
   let thumbEl: HTMLCanvasElement | undefined = $state();
 
   $effect(() => {
@@ -18,7 +20,13 @@
 </script>
 
 <div class="asset-thumb">
-  <button class="thumb-image" onclick={onadd} title="Add “{asset.name}” as a layer">
+  <button
+    class="thumb-image"
+    onclick={onadd}
+    oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY }; }}
+    onkeydown={(e) => { if (e.key === 'Delete') { e.stopPropagation(); onremove(); } }}
+    title="Add “{asset.name}” as a layer (right-click for more)"
+  >
     <canvas bind:this={thumbEl} width="160" height="112"></canvas>
   </button>
   <button class={['favorite', { on: asset.favorite }]} onclick={onfavorite} title={asset.favorite ? 'Remove from Favorites' : 'Add to Favorites'}>
@@ -26,6 +34,15 @@
   </button>
   <span class="thumb-name">{asset.name}</span>
 </div>
+
+{#if menu}
+  <ContextMenu x={menu.x} y={menu.y} onclose={() => (menu = null)} onaction={(a) => (a === 'remove' ? onremove() : a === 'favorite' ? onfavorite() : onadd())}
+    items={[
+      { label: 'Add as Layer', action: 'add' },
+      { label: asset.favorite ? 'Remove from Favorites' : 'Add to Favorites', action: 'favorite' },
+      { label: 'Remove Image', action: 'remove', shortcut: 'Del', danger: true },
+    ]} />
+{/if}
 
 <style>
   .asset-thumb {
