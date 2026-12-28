@@ -2,33 +2,21 @@
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
   import { ui } from '../../stores/ui.svelte';
-  import { openImageFile, openProjectFile } from '../../services/fileService';
-  import { deserializeProject } from '../../services/projectSerializer';
-  import { quickExportPng } from '../../services/exportService';
+  import { menuDefinitions, type MenuItem } from '../../data/menuDefinitions';
+  import { runAction } from '../../services/actions';
   import ColorPicker from '../editor/ColorPicker.svelte';
+  import CommandSearch from './CommandSearch.svelte';
+  import type { Command } from '../../services/commandSearch';
+  import { tools } from '../../data/tools';
   import {
-    Share, Bell, User, Undo2, Redo2, FolderOpen, Save, Download,
-    FilePlus, FolderInput, CopyPlus, ImageDown, X, FileImage,
-    Scissors, ClipboardPaste, Trash2, RectangleHorizontal, MousePointer2,
-    Maximize, RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2,
-    Layers, Plus, Copy, Trash,
-    ZoomIn, ZoomOut, Maximize2, PanelLeftClose, PanelRightClose, PanelBottomClose,
-    Keyboard, Info, Monitor,
-    Link, Unlink, Italic, Underline,
-    AlignVerticalSpaceAround,
+    Share, Bell, User, Undo2, Redo2, FolderOpen, Save, Download, Maximize2, MousePointer2, ChevronRight,
+    Link, Unlink, Italic, Underline, AlignVerticalSpaceAround,
     AlignStartVertical, AlignCenterVertical, AlignEndVertical,
     AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
-    Sun, Contrast, SlidersHorizontal, Eye, Droplets, Palette, Blend,
-    CircleDot, Filter,
-    Search, Wand2, Cloud,
-    Grid,
-    ChevronRight, Square, SquareDashedBottom, EyeOff, Columns2, LayoutDashboard
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
 
   let openMenu = $state<string | null>(null);
   let fontFileInput: HTMLInputElement | undefined = $state();
-
-  const menuItems = ['File', 'Edit', 'Image', 'Layer', 'Select', 'Adjust', 'Filter', 'View', 'Window', 'Help'];
 
   const systemFonts = [
     'Inter', 'Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Courier New',
@@ -58,7 +46,7 @@
           document.fonts.add(loaded);
           editor.addLoadedFont(fontName);
           editor.updateToolOption('text', 'fontFamily', fontName);
-        }).catch(() => {});
+        }).catch(() => ui.notify(`"${file.name}" is not a usable font.`, 'error'));
       };
       reader.readAsArrayBuffer(file);
     }
@@ -72,304 +60,52 @@
         for (const font of fonts) {
           if (!seen.has(font.family)) { seen.add(font.family); editor.addLoadedFont(font.family); }
         }
-      }).catch(() => {});
+      }).catch(() => ui.notify('The browser did not allow access to local fonts.', 'error'));
+    } else {
+      ui.notify('This browser cannot list local fonts. Use Upload Font instead.', 'info');
     }
   }
 
   function toggleMenu(name: string) { openMenu = openMenu === name ? null : name; }
   function closeMenu() { openMenu = null; }
 
-  function handleAction(action: string) {
+  function handleAction(action: string | undefined) {
     closeMenu();
-    switch (action) {
-      case 'new-project': modals.newProjectOpen = true; break;
-      case 'open-image': handleOpenImage(); break;
-      case 'open-project': handleOpenProject(); break;
-      case 'import-layer': handleImportLayer(); break;
-      case 'import-svg': handleImportSvg(); break;
-      case 'save': handleSave(); break;
-      case 'save-as': handleSave(); break;
-      case 'export': modals.exportOpen = true; break;
-      case 'quick-export-png': handleQuickExport(); break;
-      case 'export-psd': modals.psdExportOpen = true; break;
-      case 'undo': editor.undo(); break;
-      case 'redo': editor.redo(); break;
-      case 'image-size': modals.imageSizeOpen = true; break;
-      case 'canvas-size': modals.canvasSizeOpen = true; break;
-      case 'rotate-left': editor.rotateCanvas(-90); break;
-      case 'rotate-right': editor.rotateCanvas(90); break;
-      case 'flip-h': editor.flipCanvas(true); break;
-      case 'flip-v': editor.flipCanvas(false); break;
-      case 'crop': editor.setActiveTool('crop'); break;
-      case 'add-layer': editor.addLayer(); break;
-      case 'duplicate-layer': editor.duplicateLayer(editor.activeLayerId); break;
-      case 'delete-layer': editor.deleteLayer(editor.activeLayerId); break;
-      case 'copy': editor.copySelection(); break;
-      case 'cut': editor.cutSelection(); break;
-      case 'paste': editor.pasteClipboard(); break;
-      case 'shortcuts': modals.shortcutsOpen = true; break;
-      case 'about': modals.aboutOpen = true; break;
-      case 'zoom-in': editor.zoomIn(); break;
-      case 'zoom-out': editor.zoomOut(); break;
-      case 'fit-screen': editor.fitToScreen(); break;
-      case 'zoom-100': editor.setZoomPreset(100); break;
-      case 'toggle-left': ui.quickActionsOpen = !ui.quickActionsOpen; break;
-      case 'toggle-right': ui.rightSidebarOpen = !ui.rightSidebarOpen; break;
-      case 'toggle-bottom': ui.bottomBarOpen = !ui.bottomBarOpen; break;
-      case 'select-all': editor.applyNewSelection('rectangle', { x: 0, y: 0, width: editor.canvas.width, height: editor.canvas.height }, null); break;
-      case 'deselect': editor.selection = { type: null, maskDataUrl: null, bounds: null, points: [], editing: false }; break;
-      case 'select-inverse': editor.selectInverse(); break;
-      case 'select-feather': editor.selectFeather(5); break;
-      case 'select-expand': editor.selectExpand(10); break;
-      case 'select-contract': editor.selectContract(10); break;
-      case 'mask-from-selection': editor.addLayerMaskFromSelection(); break;
-      case 'mask-reveal-all': editor.addLayerMaskRevealAll(); break;
-      case 'mask-hide-all': editor.addLayerMaskHideAll(); break;
-      case 'mask-delete': editor.deleteLayerMask(); break;
-      case 'mask-toggle': editor.toggleLayerMask(); break;
-      case 'inverse': break;
-      case 'color-range': break;
-      case 'select-subject': break;
-      case 'select-sky': break;
-      case 'brightness': modals.brightnessOpen = true; break;
-      case 'adjust-bc': modals.brightnessOpen = true; break;
-      case 'adjust-hs': modals.hueSatOpen = true; break;
-      case 'adjust-levels': modals.levelsOpen = true; break;
-      case 'adjust-curves': modals.curvesOpen = true; break;
-      case 'adjust-bw': modals.bwOpen = true; break;
-      case 'adjust-invert': editor.adjustLayer(editor.activeLayerId, 'invert', true); break;
-      case 'levels': modals.levelsOpen = true; break;
-      case 'curves': modals.curvesOpen = true; break;
-      case 'exposure': modals.exposureOpen = true; break;
-      case 'vibrance': modals.vibranceOpen = true; break;
-      case 'hue-sat': modals.hueSatOpen = true; break;
-      case 'color-balance': modals.colorBalanceOpen = true; break;
-      case 'bw': modals.bwOpen = true; break;
-      case 'photo-filter': modals.photoFilterOpen = true; break;
-      case 'gaussian-blur': modals.gaussianBlurOpen = true; break;
-      case 'unsharp-mask': modals.unsharpMaskOpen = true; break;
-      case 'reduce-noise': modals.reduceNoiseOpen = true; break;
-      case 'toggle-quick-actions': ui.quickActionsOpen = !ui.quickActionsOpen; break;
-      case 'toggle-brush-panel': ui.brushPanelOpen = !ui.brushPanelOpen; break;
-      case 'toggle-right-sidebar': ui.rightSidebarOpen = !ui.rightSidebarOpen; break;
-      case 'toggle-histogram': ui.histogramOpen = !ui.histogramOpen; break;
-      case 'toggle-adjustments': ui.adjustmentsOpen = !ui.adjustmentsOpen; break;
-      case 'toggle-layers': ui.layersOpen = !ui.layersOpen; break;
-      case 'toggle-bottom-bar': ui.bottomBarOpen = !ui.bottomBarOpen; break;
-      case 'toggle-pixel-grid': ui.pixelGridOn = !ui.pixelGridOn; break;
-    }
+    if (action) runAction(action);
   }
 
-  async function handleOpenImage() {
-    const img = await openImageFile();
-    if (img) {
-      editor.setProject(img.name, img.width, img.height, '#ffffff');
-      const image = new Image();
-      image.src = img.canvas.toDataURL();
-      editor.canvasImage = image;
-    }
-  }
-
-  async function handleOpenProject() {
-    const json = await openProjectFile();
-    if (json) {
-      try {
-        const data = deserializeProject(json);
-        editor.loadProject(data);
-      } catch (e) { console.error('Failed to open project', e); }
-    }
-  }
-
-  async function handleImportLayer() {
-    const { importImageFile } = await import('../../services/fileService');
-    const img = await importImageFile();
-    if (img) {
-      const image = new Image();
-      image.src = img.canvas.toDataURL();
-      image.onload = () => {
-        editor.canvasImage = image;
-        editor.setProject(img.name, img.width, img.height, '#ffffff', image);
-      };
-    }
-  }
-
-  async function handleImportSvg() {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.svg';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const { importSvgAsRaster } = await import('../../services/svgImporter');
-      const result = await importSvgAsRaster(file);
-      if (result) {
-        const image = new Image();
-        image.src = result.canvas.toDataURL();
-        image.onload = () => {
-          editor.canvasImage = image;
-          editor.setProject(result.name, result.width, result.height, '#ffffff', image);
-        };
-      }
+  // Search index built from the menus and tools, so new entries are searchable automatically.
+  const searchableCommands: Command[] = (() => {
+    const found = new Map<string, Command>();
+    const add = (item: MenuItem, group: string) => {
+      if (item.mobileOnly) return;
+      if (item.children) { item.children.forEach(child => add(child, `${group} › ${item.label}`)); return; }
+      if (!item.action || found.has(item.action)) return;
+      found.set(item.action, { id: item.action, label: item.label, group, shortcut: item.shortcut, icon: item.icon });
     };
-    input.click();
+    for (const tool of tools) {
+      found.set(`tool:${tool.id}`, { id: `tool:${tool.id}`, label: `${tool.label} Tool`, group: 'Tools', shortcut: tool.shortcut });
+    }
+    for (const menu of menuDefinitions) menu.items.forEach(item => add(item, menu.name));
+    return [...found.values()];
+  })();
+
+  const cropRatio = $derived.by(() => {
+    const { lockAspect, aspectW, aspectH } = editor.toolOptions.crop;
+    const ratio = `${aspectW}:${aspectH}`;
+    if (!lockAspect || !aspectW || !aspectH) return 'free';
+    return ['1:1', '4:3', '16:9', '3:2', '9:16'].includes(ratio) ? ratio : 'custom';
+  });
+
+  function setCropRatio(value: string) {
+    const [w, h] = value === 'free' ? [0, 0] : value.split(':').map(Number);
+    editor.toolOptions = { ...editor.toolOptions, crop: { lockAspect: value !== 'free', aspectW: w, aspectH: h } };
   }
 
-  function handleSave() {
-    const data = editor.getProjectData();
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${editor.projectName}.reevimg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    editor.projectModified = false;
+  function setCropSide(side: 'aspectW' | 'aspectH', value: number) {
+    const crop = { ...editor.toolOptions.crop, [side]: value };
+    editor.toolOptions = { ...editor.toolOptions, crop: { ...crop, lockAspect: crop.aspectW > 0 && crop.aspectH > 0 } };
   }
-
-  function handleQuickExport() {
-    if (editor.mainCanvas) quickExportPng(editor.mainCanvas, editor.projectName);
-  }
-
-  function alignLayer(alignment: string) {
-    editor.pushHistory();
-  }
-
-  const fileMenu = [
-    { label: 'New Project', action: 'new-project', icon: FilePlus, shortcut: 'Ctrl+N' },
-    { label: 'Open Image...', action: 'open-image', icon: FolderInput, shortcut: 'Ctrl+O' },
-    { label: 'Open Project...', action: 'open-project', icon: FolderOpen },
-    { label: 'Import Image as Layer...', action: 'import-layer', icon: FolderInput },
-    { label: 'Import SVG as Layer...', action: 'import-svg', icon: FolderInput },
-    { label: 'Import PSD (Experimental)...', action: 'import-psd', icon: FolderInput, disabled: true },
-    { type: 'separator' as const },
-    { label: 'Save Project', action: 'save', icon: Save, shortcut: 'Ctrl+S' },
-    { label: 'Save Project As...', action: 'save-as', icon: CopyPlus, shortcut: 'Ctrl+Shift+S' },
-    { type: 'separator' as const },
-    { label: 'Export...', action: 'export', icon: Download, shortcut: 'Ctrl+E' },
-    { label: 'Quick Export PNG', action: 'quick-export-png', icon: ImageDown },
-    { label: 'Export as PSD Project', action: 'export-psd', icon: FileImage },
-    { type: 'separator' as const },
-    { label: 'Close Project', action: 'close', icon: X },
-  ];
-
-  const editMenu = [
-    { label: 'Undo', action: 'undo', icon: Undo2, shortcut: 'Ctrl+Z' },
-    { label: 'Redo', action: 'redo', icon: Redo2, shortcut: 'Ctrl+Shift+Z' },
-    { type: 'separator' as const },
-    { label: 'Cut', action: 'cut', icon: Scissors },
-    { label: 'Copy', action: 'copy', icon: Copy },
-    { label: 'Paste', action: 'paste', icon: ClipboardPaste },
-    { label: 'Delete', action: 'delete', icon: Trash2 },
-    { type: 'separator' as const },
-    { label: 'Select All', action: 'select-all', icon: RectangleHorizontal },
-    { label: 'Deselect', action: 'deselect', icon: MousePointer2 },
-  ];
-
-  const imageMenu = [
-    { label: 'Image Size...', action: 'image-size', icon: Maximize },
-    { label: 'Canvas Size...', action: 'canvas-size', icon: Maximize2 },
-    { type: 'separator' as const },
-    { label: 'Rotate Left 90°', action: 'rotate-left', icon: RotateCcw },
-    { label: 'Rotate Right 90°', action: 'rotate-right', icon: RotateCw },
-    { type: 'separator' as const },
-    { label: 'Flip Horizontal', action: 'flip-h', icon: FlipHorizontal2 },
-    { label: 'Flip Vertical', action: 'flip-v', icon: FlipVertical2 },
-  ];
-
-  const layerMenu = [
-    { label: 'Add Layer', action: 'add-layer', icon: Plus },
-    { label: 'Duplicate Layer', action: 'duplicate-layer', icon: Copy },
-    { label: 'Delete Layer', action: 'delete-layer', icon: Trash },
-    { type: 'separator' as const },
-    { label: 'Mask', icon: ChevronRight, children: [
-      { label: 'Add Mask (Reveal All)', action: 'mask-reveal-all' },
-      { label: 'Add Mask (Hide All)', action: 'mask-hide-all' },
-      { label: 'Delete Mask', action: 'mask-delete' },
-      { label: 'Enable/Disable Mask', action: 'mask-toggle' },
-    ]},
-    { type: 'separator' as const },
-    { label: 'Merge Down', action: 'merge-down', icon: Layers, disabled: true },
-    { label: 'Flatten Image', action: 'flatten', icon: Layers, disabled: true },
-  ];
-
-  const viewMenu = [
-    { label: 'Zoom In', action: 'zoom-in', icon: ZoomIn, shortcut: 'Ctrl+=' },
-    { label: 'Zoom Out', action: 'zoom-out', icon: ZoomOut, shortcut: 'Ctrl+-' },
-    { label: 'Fit Canvas', action: 'fit-screen', icon: Maximize2, shortcut: 'Ctrl+0' },
-    { label: '100%', action: 'zoom-100', icon: Monitor, shortcut: 'Ctrl+1' },
-    { type: 'separator' as const },
-    { label: 'Toggle Left Panel', action: 'toggle-left', icon: PanelLeftClose },
-    { label: 'Toggle Right Panel', action: 'toggle-right', icon: PanelRightClose },
-    { label: 'Toggle Bottom Panel', action: 'toggle-bottom', icon: PanelBottomClose },
-    { type: 'separator' as const },
-    { label: 'Pixel Grid', action: 'toggle-pixel-grid', icon: Grid },
-  ];
-
-  const helpMenu = [
-    { label: 'Keyboard Shortcuts', action: 'shortcuts', icon: Keyboard },
-    { label: 'About ReImaage', action: 'about', icon: Info },
-  ];
-
-  const selectMenu = [
-    { label: 'All', action: 'select-all', icon: RectangleHorizontal, shortcut: 'Ctrl+A' },
-    { label: 'Deselect', action: 'deselect', icon: MousePointer2, shortcut: 'Ctrl+D' },
-    { label: 'Inverse', action: 'select-inverse', icon: SquareDashedBottom },
-    { type: 'separator' as const },
-    { label: 'Feather...', action: 'select-feather', icon: MousePointer2 },
-    { label: 'Expand...', action: 'select-expand', icon: MousePointer2 },
-    { label: 'Contract...', action: 'select-contract', icon: MousePointer2 },
-    { type: 'separator' as const },
-    { label: 'Add Mask from Selection', action: 'mask-from-selection', icon: Layers },
-  ];
-
-  const adjustMenu = [
-    { label: 'Brightness/Contrast...', action: 'brightness', icon: Sun },
-    { label: 'Levels...', action: 'levels', icon: SlidersHorizontal },
-    { label: 'Curves...', action: 'curves', icon: Eye },
-    { label: 'Exposure...', action: 'exposure', icon: CircleDot },
-    { type: 'separator' as const },
-    { label: 'Vibrance...', action: 'vibrance', icon: Droplets },
-    { label: 'Hue/Saturation...', action: 'hue-sat', icon: Palette },
-    { label: 'Color Balance...', action: 'color-balance', icon: Blend },
-    { type: 'separator' as const },
-    { label: 'Black & White...', action: 'bw', icon: EyeOff },
-    { label: 'Photo Filter...', action: 'photo-filter', icon: Filter },
-  ];
-
-  const filterMenu = [
-    { label: 'Blur', icon: ChevronRight, children: [
-      { label: 'Gaussian Blur...', action: 'gaussian-blur' },
-    ]},
-    { label: 'Sharpen', icon: ChevronRight, children: [
-      { label: 'Unsharp Mask...', action: 'unsharp-mask' },
-    ]},
-    { label: 'Noise', icon: ChevronRight, children: [
-      { label: 'Reduce Noise...', action: 'reduce-noise' },
-    ]},
-    { type: 'separator' as const },
-    { label: 'Distort', action: 'distort', disabled: true },
-    { label: 'Stylize', action: 'stylize', disabled: true },
-  ];
-
-  const windowMenu = [
-    { label: 'Quick Actions', action: 'toggle-quick-actions', icon: SquareDashedBottom },
-    { label: 'Brush Panel', action: 'toggle-brush-panel', icon: CircleDot },
-    { type: 'separator' as const },
-    { label: 'Right Sidebar', action: 'toggle-right-sidebar', icon: Columns2 },
-    { label: 'Histogram', action: 'toggle-histogram', icon: LayoutDashboard },
-    { label: 'Adjustments', action: 'toggle-adjustments', icon: SlidersHorizontal },
-    { label: 'Layers', action: 'toggle-layers', icon: Layers },
-    { type: 'separator' as const },
-    { label: 'Bottom Bar', action: 'toggle-bottom-bar', icon: PanelBottomClose },
-  ];
-
-  const menus: Record<string, any[]> = {
-    File: fileMenu, Edit: editMenu, Image: imageMenu, Layer: layerMenu,
-    Select: selectMenu, Adjust: adjustMenu, Filter: filterMenu, View: viewMenu, Window: windowMenu, Help: helpMenu,
-  };
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -380,28 +116,28 @@
       <span class="logo-text">ReImaage</span>
     </div>
     <nav class="menu-items">
-      {#each menuItems as item}
+      {#each menuDefinitions as { name: item, items }}
         <div class="menu-wrapper">
-          <button class="menu-item" class:active={openMenu === item}
+          <button class={['menu-item', { active: openMenu === item }]}
             onclick={(e) => { e.stopPropagation(); toggleMenu(item); }}>
             {item}
           </button>
-          {#if openMenu === item && menus[item]?.length > 0}
+          {#if openMenu === item}
             <div class="dropdown" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
-              {#each menus[item] as mi}
+              {#each items.filter(i => !i.mobileOnly) as mi}
                 {#if mi.type === 'separator'}
                   <div class="sep"></div>
                 {:else if mi.children}
                   <div class="dropdown-submenu">
-                    <button class="dropdown-item" class:disabled={mi.disabled}>
-                      <span class="mi-icon">{#if mi.icon}<mi.icon size={14} />{/if}</span>
+                    <button class="dropdown-item">
+                      <span class="mi-icon"><ChevronRight size={14} /></span>
                       <span class="mi-label">{mi.label}</span>
                       <span class="mi-arrow"><ChevronRight size={12} /></span>
                     </button>
                     <div class="submenu">
                       {#each mi.children as child}
-                        <button class="dropdown-item" class:disabled={child.disabled}
-                          onclick={() => !child.disabled && handleAction(child.action)}>
+                        <button class="dropdown-item"
+                          onclick={() => handleAction(child.action)}>
                           <span class="mi-label">{child.label}</span>
                           {#if child.shortcut}
                             <span class="shortcut">{child.shortcut}</span>
@@ -411,8 +147,8 @@
                     </div>
                   </div>
                 {:else}
-                  <button class="dropdown-item" class:disabled={mi.disabled}
-                    onclick={() => !mi.disabled && handleAction(mi.action)}>
+                  <button class="dropdown-item"
+                    onclick={() => handleAction(mi.action)}>
                     <span class="mi-icon">{#if mi.icon}<mi.icon size={14} />{/if}</span>
                     <span class="mi-label">{mi.label}</span>
                     {#if mi.shortcut}
@@ -426,30 +162,31 @@
         </div>
       {/each}
     </nav>
+    <CommandSearch commands={searchableCommands} onrun={(command) => runAction(command.id)} onopen={closeMenu} />
     <div class="topbar-right">
-      <button class="icon-btn" onclick={() => handleOpenImage()} title="Open Image (Ctrl+O)"><FolderOpen size={15} /></button>
-      <button class="icon-btn" onclick={() => handleSave()} title="Save (Ctrl+S)"><Save size={15} /></button>
+      <button class="icon-btn" onclick={() => runAction('open-image')} title="Open Image (Ctrl+O)"><FolderOpen size={15} /></button>
+      <button class="icon-btn" onclick={() => runAction('save')} title="Save (Ctrl+S)"><Save size={15} /></button>
       <button class="icon-btn" onclick={() => modals.exportOpen = true} title="Export (Ctrl+E)"><Download size={15} /></button>
-      <button class="share-btn" onclick={() => modals.exportOpen = true}>
+      <button class="share-btn" onclick={() => runAction('share')}>
         <Share size={14} />
         Share
       </button>
-      <button class="icon-btn" onclick={() => { modals.notificationsOpen = !modals.notificationsOpen; ui.addNotification('Welcome to ReImaage!', 'info'); }} title="Notifications">
+      <button class="icon-btn" onclick={() => { modals.notificationsOpen = !modals.notificationsOpen; }} title="Notifications">
         <Bell size={16} />
         {#if ui.notifications.length > 0}
           <span class="notif-badge"></span>
         {/if}
       </button>
-      <button class="icon-btn avatar-btn" title="Account"><User size={16} /></button>
+      <button class="icon-btn avatar-btn" title="Account" onclick={() => ui.notify('ReImaage has no accounts. Your work stays on this device.', 'info')}><User size={16} /></button>
     </div>
   </div>
 
   <div class="context-bar">
     <div class="context-left">
-      <button class="icon-btn sm" onclick={() => editor.undo()} title="Undo (Ctrl+Z)" class:disabled={!editor.canUndo}>
+      <button class={['icon-btn sm', { disabled: !editor.canUndo }]} onclick={() => editor.undo()} title="Undo (Ctrl+Z)">
         <Undo2 size={14} />
       </button>
-      <button class="icon-btn sm" onclick={() => editor.redo()} title="Redo (Ctrl+Shift+Z)" class:disabled={!editor.canRedo}>
+      <button class={['icon-btn sm', { disabled: !editor.canRedo }]} onclick={() => editor.redo()} title="Redo (Ctrl+Shift+Z)">
         <Redo2 size={14} />
       </button>
       <div class="ctx-sep"></div>
@@ -474,20 +211,20 @@
           onchange={(v) => editor.updateToolOption('text', 'color', v)} />
         <ColorPicker value={editor.toolOptions.text.strokeColor} label="Stroke"
           onchange={(v) => editor.updateToolOption('text', 'strokeColor', v)} />
-        <label class="ctx-label">Stroke</label>
-        <input type="number" min="0" max="100" value={editor.toolOptions.text.strokeWidth}
+        <label class="ctx-label" for="text-stroke-width">Stroke</label>
+        <input id="text-stroke-width" type="number" min="0" max="100" value={editor.toolOptions.text.strokeWidth}
           oninput={(e) => editor.updateToolOption('text', 'strokeWidth', parseInt((e.target as HTMLInputElement).value) || 0)}
           class="ctx-num" />
         <div class="ctx-sep"></div>
-        <button class="icon-btn sm" class:active={editor.toolOptions.text.italic}
+        <button class={['icon-btn sm', { active: editor.toolOptions.text.italic }]}
           onclick={() => editor.updateToolOption('text', 'italic', !editor.toolOptions.text.italic)} title="Italic">
           <Italic size={14} />
         </button>
-        <button class="icon-btn sm" class:active={editor.toolOptions.text.underline}
+        <button class={['icon-btn sm', { active: editor.toolOptions.text.underline }]}
           onclick={() => editor.updateToolOption('text', 'underline', !editor.toolOptions.text.underline)} title="Underline">
           <Underline size={14} />
         </button>
-        <button class="icon-btn sm" class:active={editor.toolOptions.text.vertical}
+        <button class={['icon-btn sm', { active: editor.toolOptions.text.vertical }]}
           onclick={() => editor.updateToolOption('text', 'vertical', !editor.toolOptions.text.vertical)} title="Vertical Text">
           <AlignVerticalSpaceAround size={14} />
         </button>
@@ -497,42 +234,44 @@
           onchange={handleFontUpload} class="hidden" />
         <button class="ctx-btn" onclick={loadSystemFonts}>Load Local Fonts</button>
 
-      {:else if editor.activeTool === 'brush'}
-        <label class="ctx-label">Size</label>
-        <input type="range" min="1" max="500" value={editor.toolOptions.brush.size}
+      {:else if editor.activeTool === 'brush' || editor.activeTool === 'clone'}
+        <label class="ctx-label" for="ctx-brush-size">Size</label>
+        <input id="ctx-brush-size" type="range" min="1" max="500" value={editor.toolOptions.brush.size}
           oninput={(e) => editor.updateToolOption('brush', 'size', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.brush.size}px</span>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">Opacity</label>
-        <input type="range" min="0" max="100" value={editor.toolOptions.brush.opacity}
+        <label class="ctx-label" for="ctx-brush-opacity">Opacity</label>
+        <input id="ctx-brush-opacity" type="range" min="0" max="100" value={editor.toolOptions.brush.opacity}
           oninput={(e) => editor.updateToolOption('brush', 'opacity', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.brush.opacity}%</span>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">Flow</label>
-        <input type="range" min="0" max="100" value={editor.toolOptions.brush.flow}
+        <label class="ctx-label" for="ctx-brush-flow">Flow</label>
+        <input id="ctx-brush-flow" type="range" min="0" max="100" value={editor.toolOptions.brush.flow}
           oninput={(e) => editor.updateToolOption('brush', 'flow', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.brush.flow}%</span>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">Hardness</label>
-        <input type="range" min="0" max="100" value={editor.toolOptions.brush.hardness}
+        <label class="ctx-label" for="ctx-brush-hardness">Hardness</label>
+        <input id="ctx-brush-hardness" type="range" min="0" max="100" value={editor.toolOptions.brush.hardness}
           oninput={(e) => editor.updateToolOption('brush', 'hardness', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.brush.hardness}%</span>
-        <div class="ctx-sep"></div>
-        <ColorPicker value={editor.fgColor} label="Color" onchange={(v) => editor.fgColor = v} />
+        {#if editor.activeTool === 'brush'}
+          <div class="ctx-sep"></div>
+          <ColorPicker value={editor.fgColor} label="Color" onchange={(v) => editor.fgColor = v} />
+        {/if}
 
       {:else if editor.activeTool === 'eraser'}
-        <label class="ctx-label">Size</label>
-        <input type="range" min="1" max="500" value={editor.toolOptions.eraser.size}
+        <label class="ctx-label" for="eraser-size">Size</label>
+        <input id="eraser-size" type="range" min="1" max="500" value={editor.toolOptions.eraser.size}
           oninput={(e) => editor.updateToolOption('eraser', 'size', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.eraser.size}px</span>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">Opacity</label>
-        <input type="range" min="0" max="100" value={editor.toolOptions.eraser.opacity}
+        <label class="ctx-label" for="eraser-opacity">Opacity</label>
+        <input id="eraser-opacity" type="range" min="0" max="100" value={editor.toolOptions.eraser.opacity}
           oninput={(e) => editor.updateToolOption('eraser', 'opacity', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.eraser.opacity}%</span>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">Hardness</label>
-        <input type="range" min="0" max="100" value={editor.toolOptions.eraser.hardness}
+        <label class="ctx-label" for="eraser-hardness">Hardness</label>
+        <input id="eraser-hardness" type="range" min="0" max="100" value={editor.toolOptions.eraser.hardness}
           oninput={(e) => editor.updateToolOption('eraser', 'hardness', parseInt((e.target as HTMLInputElement).value))} class="ctx-slider" />
         <span class="ctx-val">{editor.toolOptions.eraser.hardness}%</span>
 
@@ -544,53 +283,49 @@
         <div class="ctx-sep"></div>
         <ColorPicker value={editor.toolOptions.shape.fill} label="Fill" onchange={(v) => editor.updateToolOption('shape', 'fill', v)} />
         <ColorPicker value={editor.toolOptions.shape.stroke} label="Stroke" onchange={(v) => editor.updateToolOption('shape', 'stroke', v)} />
-        <label class="ctx-label">Stroke</label>
-        <input type="number" min="0" max="100" value={editor.toolOptions.shape.strokeWidth}
+        <label class="ctx-label" for="shape-stroke-width">Stroke</label>
+        <input id="shape-stroke-width" type="number" min="0" max="100" value={editor.toolOptions.shape.strokeWidth}
           oninput={(e) => editor.updateToolOption('shape', 'strokeWidth', parseInt((e.target as HTMLInputElement).value) || 0)}
           class="ctx-num" />
 
       {:else if editor.activeTool === 'crop'}
-        <button class="icon-btn sm" class:active={editor.toolOptions.crop.lockAspect}
+        <button class={['icon-btn sm', { active: editor.toolOptions.crop.lockAspect }]}
           onclick={() => editor.updateToolOption('crop', 'lockAspect', !editor.toolOptions.crop.lockAspect)} title="Lock aspect">
           {#if editor.toolOptions.crop.lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
         </button>
-        <select class="ctx-select"
-          onchange={(e) => {
-            const v = (e.target as HTMLSelectElement).value;
-            if (v === 'free') { editor.updateToolOption('crop', 'aspectW', 0); editor.updateToolOption('crop', 'aspectH', 0); }
-            else { const [w,h] = v.split(':').map(Number); editor.updateToolOption('crop', 'aspectW', w); editor.updateToolOption('crop', 'aspectH', h); }
-          }}>
+        <select class="ctx-select" value={cropRatio} onchange={(e) => setCropRatio(e.currentTarget.value)}>
           <option value="free">Free</option><option value="1:1">1:1</option><option value="4:3">4:3</option>
           <option value="16:9">16:9</option><option value="3:2">3:2</option><option value="9:16">9:16</option>
+          {#if cropRatio === 'custom'}<option value="custom">Custom</option>{/if}
         </select>
         <div class="ctx-sep"></div>
-        <label class="ctx-label">W</label>
-        <input type="number" min="1" value={editor.toolOptions.crop.aspectW || ''} placeholder="Auto"
-          oninput={(e) => editor.updateToolOption('crop', 'aspectW', parseInt((e.target as HTMLInputElement).value) || 0)}
+        <label class="ctx-label" for="crop-aspect-w">W</label>
+        <input id="crop-aspect-w" type="number" min="1" value={editor.toolOptions.crop.aspectW || ''} placeholder="Auto"
+          oninput={(e) => setCropSide('aspectW', parseInt(e.currentTarget.value) || 0)}
           class="ctx-num" />
-        <label class="ctx-label">H</label>
-        <input type="number" min="1" value={editor.toolOptions.crop.aspectH || ''} placeholder="Auto"
-          oninput={(e) => editor.updateToolOption('crop', 'aspectH', parseInt((e.target as HTMLInputElement).value) || 0)}
+        <label class="ctx-label" for="crop-aspect-h">H</label>
+        <input id="crop-aspect-h" type="number" min="1" value={editor.toolOptions.crop.aspectH || ''} placeholder="Auto"
+          oninput={(e) => setCropSide('aspectH', parseInt(e.currentTarget.value) || 0)}
           class="ctx-num" />
 
       {:else if editor.activeTool === 'move'}
-        <button class="icon-btn sm" class:active={editor.autoSelect} onclick={() => editor.autoSelect = !editor.autoSelect} title="Auto-Select">
+        <button class={['icon-btn sm', { active: editor.autoSelect }]} onclick={() => editor.autoSelect = !editor.autoSelect} title="Auto-Select">
           <MousePointer2 size={14} />
         </button>
         <span class="ctx-label">Auto-Select</span>
         <div class="ctx-sep"></div>
-        <button class="icon-btn sm" class:active={editor.showTransformControls}
+        <button class={['icon-btn sm', { active: editor.showTransformControls }]}
           onclick={() => editor.showTransformControls = !editor.showTransformControls} title="Transform Controls">
           <Maximize2 size={14} />
         </button>
         <span class="ctx-label">Transform</span>
         <div class="ctx-sep"></div>
-        <button class="icon-btn sm" onclick={() => alignLayer('left')} title="Align Left"><AlignStartVertical size={14} /></button>
-        <button class="icon-btn sm" onclick={() => alignLayer('center-h')} title="Align Center Horizontal"><AlignCenterVertical size={14} /></button>
-        <button class="icon-btn sm" onclick={() => alignLayer('right')} title="Align Right"><AlignEndVertical size={14} /></button>
-        <button class="icon-btn sm" onclick={() => alignLayer('top')} title="Align Top"><AlignStartHorizontal size={14} /></button>
-        <button class="icon-btn sm" onclick={() => alignLayer('center-v')} title="Align Center Vertical"><AlignCenterHorizontal size={14} /></button>
-        <button class="icon-btn sm" onclick={() => alignLayer('bottom')} title="Align Bottom"><AlignEndHorizontal size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('left')} title="Align Left"><AlignStartVertical size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('center-h')} title="Align Center Horizontal"><AlignCenterVertical size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('right')} title="Align Right"><AlignEndVertical size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('top')} title="Align Top"><AlignStartHorizontal size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('center-v')} title="Align Center Vertical"><AlignCenterHorizontal size={14} /></button>
+        <button class="icon-btn sm" onclick={() => editor.alignLayer('bottom')} title="Align Bottom"><AlignEndHorizontal size={14} /></button>
 
       {:else if editor.activeTool === 'marquee'}
         <select class="ctx-select" value={editor.toolOptions.marquee.style}
@@ -599,48 +334,48 @@
         </select>
         <div class="ctx-sep"></div>
         <div class="sel-mode-group">
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'replace'} onclick={() => editor.selectionMode = 'replace'} title="Replace">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'replace' }]} onclick={() => editor.selectionMode = 'replace'} title="Replace">
             <span class="mode-icon">⬚</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'add'} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'add' }]} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
             <span class="mode-icon">⬚+</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'subtract'} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'subtract' }]} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
             <span class="mode-icon">⬚−</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'intersect'} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'intersect' }]} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
             <span class="mode-icon">⬚∩</span>
           </button>
         </div>
 
       {:else if editor.activeTool === 'lasso'}
         <div class="sel-mode-group">
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'replace'} onclick={() => editor.selectionMode = 'replace'} title="Replace">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'replace' }]} onclick={() => editor.selectionMode = 'replace'} title="Replace">
             <span class="mode-icon">⬚</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'add'} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'add' }]} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
             <span class="mode-icon">⬚+</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'subtract'} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'subtract' }]} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
             <span class="mode-icon">⬚−</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'intersect'} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'intersect' }]} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
             <span class="mode-icon">⬚∩</span>
           </button>
         </div>
 
       {:else if editor.activeTool === 'magic-wand'}
         <div class="sel-mode-group">
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'replace'} onclick={() => editor.selectionMode = 'replace'} title="Replace">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'replace' }]} onclick={() => editor.selectionMode = 'replace'} title="Replace">
             <span class="mode-icon">⬚</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'add'} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'add' }]} onclick={() => editor.selectionMode = 'add'} title="Add to Selection">
             <span class="mode-icon">⬚+</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'subtract'} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'subtract' }]} onclick={() => editor.selectionMode = 'subtract'} title="Subtract from Selection">
             <span class="mode-icon">⬚−</span>
           </button>
-          <button class="icon-btn sm" class:active={editor.selectionMode === 'intersect'} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
+          <button class={['icon-btn sm', { active: editor.selectionMode === 'intersect' }]} onclick={() => editor.selectionMode = 'intersect'} title="Intersect">
             <span class="mode-icon">⬚∩</span>
           </button>
         </div>
@@ -692,17 +427,16 @@
   .dropdown { position: absolute; top: 100%; left: 0; min-width: 230px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 4px 0; z-index: 200; }
   .dropdown-item { display: flex; align-items: center; width: 100%; padding: 5px 12px; font-size: 12px; color: var(--text-secondary); text-align: left; gap: 8px; }
   .dropdown-item:hover { background: var(--bg-elevated); color: var(--text-primary); }
-  .dropdown-item.disabled { color: var(--text-muted); pointer-events: none; }
   .dropdown-submenu { position: relative; }
   .dropdown-submenu .submenu { display: none; position: absolute; left: 100%; top: -4px; min-width: 200px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg); padding: 4px 0; }
-  .dropdown-submenu:hover .submenu { display: block; }
+  .dropdown-submenu:hover .submenu, .dropdown-submenu:focus-within .submenu { display: block; }
   .mi-arrow { margin-left: auto; display: flex; align-items: center; color: var(--text-muted); }
   .mi-icon { display: flex; align-items: center; width: 16px; flex-shrink: 0; color: var(--text-muted); }
   .dropdown-item:hover .mi-icon { color: var(--text-secondary); }
   .mi-label { flex: 1; }
   .shortcut { font-size: 11px; color: var(--text-muted); margin-left: auto; }
   .sep { height: 1px; background: var(--border); margin: 4px 0; }
-  .topbar-right { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+  .topbar-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .share-btn { display: flex; align-items: center; gap: 5px; padding: 5px 14px; background: var(--accent); color: white; border-radius: var(--radius-md); font-size: 12px; font-weight: 500; transition: background 0.15s; }
   .share-btn:hover { background: var(--accent-strong); }
   .icon-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: var(--radius-sm); color: var(--text-secondary); transition: all 0.12s; position: relative; }

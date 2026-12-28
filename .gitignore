@@ -34,3 +34,5 @@ reports/
 # Project files (user-generated)
 *.reevimg
 *.reimage
+.vercel
+.env*

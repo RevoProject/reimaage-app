@@ -2,27 +2,17 @@
   import { editor } from '../../stores/editor.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { openImageFile, openProjectFile } from '../../services/fileService';
-  import { deserializeProject } from '../../services/projectSerializer';
-  import { menuDefinitions, type MenuCategory } from '../../data/menuDefinitions';
+  import { menuDefinitions } from '../../data/menuDefinitions';
+  import { runAction } from '../../services/actions';
+  import ColorPicker from '../editor/ColorPicker.svelte';
   import CanvasWorkspace from '../editor/CanvasWorkspace.svelte';
   import MobileQuickActions from '../panels/MobileQuickActions.svelte';
-  import NewProjectModal from '../modals/NewProjectModal.svelte';
-  import ImageSizeModal from '../modals/ImageSizeModal.svelte';
-  import ExportModal from '../modals/ExportModal.svelte';
-  import InputModal from '../modals/InputModal.svelte';
-  import AboutModal from '../modals/AboutModal.svelte';
-  import RecoveryModal from '../modals/RecoveryModal.svelte';
+  import Modals from '../modals/Modals.svelte';
   import {
-    FolderOpen, Save, Undo2, Redo2, MoreHorizontal,
-    Move, SquareDashedBottom, Lasso, WandSparkles, Crop,
-    Pipette, Paintbrush, Eraser, Stamp, Type, Pentagon,
-    Hand, ZoomIn, Eye, Plus, X, Download,
-    RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2,
-    Layers, Maximize2, ChevronRight, ChevronUp, ChevronDown,
-    MousePointer2, ZoomOut, Info, Sun, Scissors,
-    CopyPlus, Trash2, Edit3
-  } from 'lucide-svelte';
+    FolderOpen, Undo2, Redo2, Move, SquareDashedBottom, Lasso, WandSparkles, Crop, Pipette, Paintbrush, Eraser, Stamp, Type,
+    Pentagon, Hand, ZoomIn, Eye, Plus, X, Download, Layers, Maximize2, ChevronRight, ChevronUp, ChevronDown,
+    MousePointer2, Info, Sun, Scissors, CopyPlus, Trash2, Edit3
+  } from '@lucide/svelte';
 
   let menuOpen = $state(false);
   let expandedCategory = $state<string | null>(null);
@@ -35,16 +25,12 @@
     Select: MousePointer2, Adjust: Sun, Filter: Scissors, View: ZoomIn, Help: Info,
   };
 
-  type MobileMenuItem = { label: string; action: string; icon?: any; disabled?: boolean; type?: 'separator' };
-  type MobileMenuCategory = { name: string; icon: any; items: MobileMenuItem[] };
-
-  const menuCategories: MobileMenuCategory[] = menuDefinitions.map(cat => ({
+  // Submenus are written out in full, there is no hover on a phone.
+  const menuCategories = menuDefinitions.filter(cat => !cat.desktopOnly).map(cat => ({
     name: cat.name,
     icon: categoryIcons[cat.name] || FolderOpen,
-    items: cat.items.map(item => ({
-      ...item,
-      icon: undefined,
-    })),
+    items: cat.items.filter(item => !item.desktopOnly)
+      .flatMap(item => item.children?.map(child => ({ ...child, label: `${item.label}: ${child.label}` })) ?? [item]),
   }));
 
   const tools = [
@@ -66,105 +52,20 @@
   function closeMenu() { menuOpen = false; expandedCategory = null; }
   function closeLayers() { layersOpen = false; }
 
-  function handleAction(action: string) {
-    menuOpen = false;
-    expandedCategory = null;
-    switch (action) {
-      case 'new-project': modals.newProjectOpen = true; break;
-      case 'open-image': handleOpen(); break;
-      case 'open-project': handleOpenProject(); break;
-      case 'import-layer': handleImportLayer(); break;
-      case 'save': handleSave(); break;
-      case 'save-as': handleSave(); break;
-      case 'export': modals.exportOpen = true; break;
-      case 'quick-export-png': break;
-      case 'export-psd': modals.psdExportOpen = true; break;
-      case 'undo': editor.undo(); break;
-      case 'redo': editor.redo(); break;
-      case 'delete': editor.selection = { ...editor.selection, type: null, maskDataUrl: null, bounds: null, points: [], editing: false }; break;
-      case 'select-all': editor.applyNewSelection('rectangle', { x: 0, y: 0, width: editor.canvas.width, height: editor.canvas.height }, null); break;
-      case 'deselect': editor.selection = { type: null, maskDataUrl: null, bounds: null, points: [], editing: false }; break;
-      case 'select-inverse': editor.selectInverse(); break;
-      case 'image-size': modals.imageSizeOpen = true; break;
-      case 'canvas-size': modals.canvasSizeOpen = true; break;
-      case 'rotate-left': editor.rotateCanvas(-90); break;
-      case 'rotate-right': editor.rotateCanvas(90); break;
-      case 'flip-h': editor.flipCanvas(true); break;
-      case 'flip-v': editor.flipCanvas(false); break;
-      case 'add-layer': editor.addLayer(); break;
-      case 'duplicate-layer': editor.duplicateLayer(editor.activeLayerId); break;
-      case 'delete-layer': editor.deleteLayer(editor.activeLayerId); break;
-      case 'adjust-bc': modals.brightnessOpen = true; break;
-      case 'adjust-hs': modals.hueSatOpen = true; break;
-      case 'adjust-bw': modals.bwOpen = true; break;
-      case 'adjust-invert': break;
-      case 'filter-blur': modals.gaussianBlurOpen = true; break;
-      case 'zoom-in': editor.zoomIn(); break;
-      case 'zoom-out': editor.zoomOut(); break;
-      case 'fit-screen': editor.fitToScreen(); break;
-      case 'copy': editor.copySelection(); break;
-      case 'cut': editor.cutSelection(); break;
-      case 'paste': editor.pasteClipboard(); break;
-      case 'shortcuts': modals.shortcutsOpen = true; break;
-      case 'about': modals.aboutOpen = true; break;
-    }
-  }
-
-  async function handleOpen() {
-    const img = await openImageFile();
-    if (img) {
-      editor.setProject(img.name, img.width, img.height, '#ffffff');
-      const image = new Image();
-      image.src = img.canvas.toDataURL();
-      editor.canvasImage = image;
-    }
-  }
-
-  async function handleOpenProject() {
-    const json = await openProjectFile();
-    if (json) {
-      try {
-        const data = deserializeProject(json);
-        editor.loadProject(data);
-      } catch (e) { console.error(e); }
-    }
-  }
-
-  function handleSave() {
-    const data = editor.getProjectData();
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${editor.projectName}.reevimg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    editor.projectModified = false;
-  }
-
-  async function handleImportLayer() {
-    const { importImageFile } = await import('../../services/fileService');
-    const img = await importImageFile();
-    if (img) {
-      const image = new Image();
-      image.src = img.canvas.toDataURL();
-      image.onload = () => {
-        editor.canvasImage = image;
-        editor.setProject(img.name, img.width, img.height, '#ffffff', image);
-      };
-    }
+  function handleAction(action: string | undefined) {
+    closeMenu();
+    if (action) runAction(action);
   }
 
   function selectTool(id: string) {
     editor.setActiveTool(id as any);
   }
+
+  const brushKey = $derived(editor.activeTool === 'eraser' ? 'eraser' : 'brush');
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="mobile-editor" onclick={closeMenu}>
+<div class="mobile-editor" onclick={closeMenu} onkeydown={(e) => { if (e.key === 'Escape') closeMenu(); }} role="presentation" tabindex="-1">
   <!-- APPLICATION TOPBAR -->
   <div class="app-topbar">
     <div class="app-bar-left">
@@ -191,16 +92,16 @@
   <!-- MENU DROPDOWN -->
   {#if menuOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="menu-backdrop" onclick={closeMenu}></div>
+    <div class="menu-backdrop" onclick={closeMenu} onkeydown={(e) => { if (e.key === 'Escape') closeMenu(); }} role="presentation" tabindex="-1"></div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="mobile-menu" onclick={(e) => e.stopPropagation()}>
+    <div class="mobile-menu" onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === 'Escape') closeMenu(); }} role="presentation" tabindex="-1">
       {#each menuCategories as cat}
         <div class="menu-category">
-          <button class="cat-header" class:expanded={expandedCategory === cat.name}
+          <button class={['cat-header', { expanded: expandedCategory === cat.name }]}
             onclick={() => { expandedCategory = expandedCategory === cat.name ? null : cat.name; }}>
             <span class="cat-icon"><cat.icon size={16} /></span>
             <span class="cat-label">{cat.name}</span>
-            <span class="cat-chevron" class:rotated={expandedCategory === cat.name}><ChevronRight size={14} /></span>
+            <span class={['cat-chevron', { rotated: expandedCategory === cat.name }]}><ChevronRight size={14} /></span>
           </button>
           {#if expandedCategory === cat.name}
             <div class="cat-items">
@@ -208,8 +109,8 @@
                 {#if item.type === 'separator'}
                   <div class="menu-separator"></div>
                 {:else}
-                  <button class="menu-item" class:disabled={item.disabled}
-                    onclick={() => !item.disabled && handleAction(item.action)}>
+                  <button class="menu-item"
+                    onclick={() => handleAction(item.action)}>
                     <span class="mi-label">{item.label}</span>
                   </button>
                 {/if}
@@ -226,8 +127,7 @@
     <div class="mobile-tool-rail">
       {#each tools as tool}
         <button
-          class="rail-tool"
-          class:active={editor.activeTool === tool.id}
+          class={['rail-tool', { active: editor.activeTool === tool.id }]}
           onclick={() => selectTool(tool.id)}
         >
           <tool.icon size={18} strokeWidth={1.5} />
@@ -241,20 +141,46 @@
   </div>
 
   <!-- BRUSH BAR -->
-  {#if editor.activeTool === 'brush' || editor.activeTool === 'eraser'}
+  {#if editor.activeTool === 'brush' || editor.activeTool === 'eraser' || editor.activeTool === 'clone'}
     <div class="mobile-brush-bar">
       <div class="brush-sliders">
         <div class="slider-row">
           <label for="m-size">Size</label>
-          <input id="m-size" type="range" min="1" max="500" value={editor.toolOptions[editor.activeTool]?.size ?? 32}
-            oninput={(e) => editor.updateBrushSize(parseInt((e.target as HTMLInputElement).value))} />
-          <span>{editor.toolOptions[editor.activeTool]?.size ?? 32}px</span>
+          <input id="m-size" type="range" min="1" max="500" value={editor.toolOptions[brushKey].size}
+            oninput={(e) => editor.updateToolOption(brushKey, 'size', parseInt((e.target as HTMLInputElement).value))} />
+          <span>{editor.toolOptions[brushKey].size}px</span>
         </div>
         <div class="slider-row">
           <label for="m-opacity">Opacity</label>
-          <input id="m-opacity" type="range" min="0" max="100" value={editor.toolOptions[editor.activeTool]?.opacity ?? 100}
-            oninput={(e) => editor.updateBrushOpacity(parseInt((e.target as HTMLInputElement).value))} />
-          <span>{editor.toolOptions[editor.activeTool]?.opacity ?? 100}%</span>
+          <input id="m-opacity" type="range" min="0" max="100" value={editor.toolOptions[brushKey].opacity}
+            oninput={(e) => editor.updateToolOption(brushKey, 'opacity', parseInt((e.target as HTMLInputElement).value))} />
+          <span>{editor.toolOptions[brushKey].opacity}%</span>
+        </div>
+        {#if editor.activeTool === 'brush'}
+          <div class="slider-row"><ColorPicker value={editor.fgColor} label="Color" onchange={(v) => editor.fgColor = v} /></div>
+        {/if}
+      </div>
+    </div>
+  {:else if editor.activeTool === 'text'}
+    <div class="mobile-brush-bar">
+      <div class="brush-sliders">
+        <div class="slider-row">
+          <label for="m-text-size">Size</label>
+          <input id="m-text-size" type="range" min="8" max="512" value={editor.toolOptions.text.fontSize}
+            oninput={(e) => editor.updateToolOption('text', 'fontSize', parseInt(e.currentTarget.value))} />
+          <span>{editor.toolOptions.text.fontSize}px</span>
+        </div>
+        <div class="slider-row"><ColorPicker value={editor.toolOptions.text.color} label="Color" onchange={(v) => editor.updateToolOption('text', 'color', v)} /></div>
+      </div>
+    </div>
+  {:else if editor.activeTool === 'shape'}
+    <div class="mobile-brush-bar">
+      <div class="brush-sliders">
+        <div class="slider-row">
+          <select aria-label="Shape" value={editor.toolOptions.shape.shapeType} onchange={(e) => editor.updateToolOption('shape', 'shapeType', e.currentTarget.value)}>
+            <option value="rectangle">Rectangle</option><option value="ellipse">Ellipse</option><option value="line">Line</option>
+          </select>
+          <ColorPicker value={editor.toolOptions.shape.fill} label="Color" onchange={(v) => editor.updateToolOption('shape', 'fill', v)} />
         </div>
       </div>
     </div>
@@ -263,17 +189,17 @@
   <!-- SELECTION MODE BAR -->
   {#if editor.activeTool === 'marquee' || editor.activeTool === 'lasso' || editor.activeTool === 'magic-wand'}
     <div class="selection-ops-bar">
-      <button class="sel-op" class:active={editor.selectionMode === 'replace'} onclick={() => editor.selectionMode = 'replace'}>Replace</button>
-      <button class="sel-op" class:active={editor.selectionMode === 'add'} onclick={() => editor.selectionMode = 'add'}>Add</button>
-      <button class="sel-op" class:active={editor.selectionMode === 'subtract'} onclick={() => editor.selectionMode = 'subtract'}>Subtract</button>
-      <button class="sel-op" class:active={editor.selectionMode === 'intersect'} onclick={() => editor.selectionMode = 'intersect'}>Intersect</button>
+      <button class={['sel-op', { active: editor.selectionMode === 'replace' }]} onclick={() => editor.selectionMode = 'replace'}>Replace</button>
+      <button class={['sel-op', { active: editor.selectionMode === 'add' }]} onclick={() => editor.selectionMode = 'add'}>Add</button>
+      <button class={['sel-op', { active: editor.selectionMode === 'subtract' }]} onclick={() => editor.selectionMode = 'subtract'}>Subtract</button>
+      <button class={['sel-op', { active: editor.selectionMode === 'intersect' }]} onclick={() => editor.selectionMode = 'intersect'}>Intersect</button>
     </div>
   {/if}
 
   <!-- LAYERS DRAWER -->
   {#if layersOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="layers-drawer" onclick={(e) => e.stopPropagation()}>
+    <div class="layers-drawer" onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === 'Escape') closeLayers(); }} role="presentation" tabindex="-1">
       <div class="drawer-header">
         <span class="drawer-title">Layers</span>
         <button class="drawer-close" onclick={closeLayers}><X size={16} /></button>
@@ -281,12 +207,9 @@
       <div class="drawer-layers">
         {#each [...editor.layers].reverse() as layer (layer.id)}
           <div
-            class="drawer-layer"
-            class:active={editor.activeLayerId === layer.id}
-            class:dragging={mobileDragId === layer.id}
-            class:drop-above={mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'before'}
-            class:drop-below={mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'after'}
+            class={['drawer-layer', { active: editor.activeLayerId === layer.id, dragging: mobileDragId === layer.id, 'drop-above': mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'before', 'drop-below': mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'after' }]}
             onclick={() => { editor.selectLayer(layer.id); }}
+            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editor.selectLayer(layer.id); } }}
             ondblclick={async () => {
               const name = await modals.showInput({ title: 'Rename Layer', value: layer.name, placeholder: 'Layer name' });
               if (name !== null && name.trim()) editor.renameLayer(layer.id, name.trim());
@@ -311,10 +234,12 @@
               mobileDragId = null;
               mobileDropTarget = null;
             }}
+            role="button"
+            tabindex="0"
           >
             <div class="drag-handle" onpointerdown={(e) => e.stopPropagation()}>⠿</div>
             <button class="layer-eye" onclick={(e) => { e.stopPropagation(); editor.toggleLayerVisibility(layer.id); }}>
-              <span class:dimmed={!layer.visible}><Eye size={14} /></span>
+              <span class={{ dimmed: !layer.visible }}><Eye size={14} /></span>
             </button>
             <span class="layer-name">{layer.name}</span>
             <span class="layer-opacity">{layer.opacity}%</span>
@@ -353,12 +278,7 @@
 </div>
 
 <MobileQuickActions />
-<NewProjectModal />
-<ImageSizeModal />
-<ExportModal />
-<InputModal />
-<AboutModal />
-<RecoveryModal recoveryData={modals.recoveryData} />
+<Modals />
 
 <style>
   .mobile-editor { display: flex; flex-direction: column; height: 100%; width: 100%; background: var(--bg-app); position: relative; overflow: hidden; }
@@ -460,7 +380,6 @@
   .cat-items { padding: 0 0 4px 0; }
   .menu-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 11px 16px 11px 46px; font-size: 13px; color: var(--text-secondary); min-height: 44px; }
   .menu-item:active { background: var(--bg-elevated); color: var(--text-primary); }
-  .menu-item.disabled { color: var(--text-muted); opacity: 0.5; pointer-events: none; }
   .menu-separator { height: 1px; background: var(--border); margin: 4px 16px; }
   .mi-label { flex: 1; }
   .mobile-body { flex: 1; display: flex; min-height: 0; position: relative; }

@@ -33,7 +33,31 @@ export interface LayerStyles {
 
 export interface LayerMask {
   enabled: boolean;
-  imageData: string;
+  /** Document-sized mask; its alpha channel is the layer's visibility. Never edited in place once stored. */
+  canvas?: HTMLCanvasElement;
+  /** Serialized form, used only inside project files. */
+  imageData?: string;
+}
+
+export interface Adjustments {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  /** In stops (EV). */
+  exposure: number;
+  grayscale: boolean;
+  invert: boolean;
+  hue: number;
+  lightness: number;
+  levels?: { inputBlack: number; inputMid: number; inputWhite: number };
+  curves?: { points: { x: number; y: number }[] };
+  vibrance?: number;
+  colorBalance?: { red: number; green: number; blue: number };
+  /** Channel weights in percent for the monochrome conversion. */
+  bw?: { red: number; green: number; blue: number };
+  photoFilter?: { color: string; density: number };
+  /** Row-major 3x3 matrix in percent. */
+  channelMixer?: number[];
 }
 
 export interface Layer {
@@ -52,22 +76,15 @@ export interface Layer {
   x: number;
   y: number;
   mask?: LayerMask;
-  adjustments?: {
-    brightness: number;
-    contrast: number;
-    saturation: number;
-    exposure: number;
-    grayscale: boolean;
-    invert: boolean;
-    hue: number;
-    lightness: number;
-    levels?: { inputBlack: number; inputMid: number; inputWhite: number };
-    curves?: { points: { x: number; y: number }[] };
-  };
+  adjustments?: Adjustments;
+  /** Opacity of the layer's own pixels; layer styles are not affected. */
+  fill?: number;
 }
 
 export interface QuickAction {
   id: string;
+  /** Command run by the button, see services/actions.ts. */
+  action: string;
   label: string;
   icon: string;
   description?: string;
@@ -82,9 +99,10 @@ export interface AdjustmentItem {
 export interface Asset {
   id: string;
   name: string;
-  thumbnail: string;
+  canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  favorite: boolean;
 }
 
 export interface BrushSettings {
@@ -120,21 +138,40 @@ export interface ProjectData {
   layers: Layer[];
   drawCanvasDataUrl?: string;
   layerPixelData?: Record<string, string>;
+  paths?: { id: string; name: string; imageData: string }[];
 }
 
-export interface HistoryEntry {
-  layers: Layer[];
-  canvasWidth: number;
-  canvasHeight: number;
-  activeLayerId: string;
-  layerCanvasesData?: Record<string, string>;
+/** A selection saved for later use. */
+export interface SavedPath {
+  id: string;
+  name: string;
+  mask: HTMLCanvasElement;
 }
+
+/** State before an operation. Canvases are shared, never copied: an edit always replaces the canvas it changes. */
+export interface HistoryEntry {
+  label: string;
+  /** Consecutive entries with the same key within a short time are merged. */
+  key?: string;
+  time: number;
+  layers: Layer[];
+  width: number;
+  height: number;
+  background: string;
+  activeLayerId: string;
+  canvases: Map<string, HTMLCanvasElement>;
+  paths: SavedPath[];
+}
+
+export interface Bounds { x: number; y: number; width: number; height: number }
 
 export interface SelectionState {
-  type: 'none' | 'rectangle' | 'ellipse' | 'lasso' | 'polygon' | 'magic-wand' | null;
-  mask: string | null;
-  bounds: { x: number; y: number; width: number; height: number } | null;
-  points?: { x: number; y: number }[];
+  /** 'mask' is any shape that is not one of the simple ones. */
+  type: 'rectangle' | 'ellipse' | 'lasso' | 'mask' | null;
+  /** Document-sized; alpha is how strongly a pixel is selected. */
+  mask: HTMLCanvasElement | null;
+  bounds: Bounds | null;
+  points: { x: number; y: number }[];
 }
 
 export type SidebarTab = 'Layers' | 'Channels' | 'Paths';

@@ -1,35 +1,35 @@
 <script lang="ts">
   import { ui } from '../../stores/ui.svelte';
   import { adjustmentItems } from '../../data/sampleAssets';
-  import { modals } from '../../stores/modals.svelte';
+  import { runAction } from '../../services/actions';
   import { editor } from '../../stores/editor.svelte';
   import {
     X, Sun, BarChart3, TrendingUp, Aperture, Palette,
     CircleDot, Scale, Contrast, Sparkles, Blend
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
 
   const iconMap: Record<string, any> = {
     Sun, BarChart3, TrendingUp, Aperture, Palette,
     CircleDot, Scale, Contrast, Sparkles, Blend,
   };
 
-  let activeAdjustment = $state<string | null>(null);
-
-  function selectAdjustment(id: string) {
-    activeAdjustment = activeAdjustment === id ? null : id;
+  /** An adjustment is highlighted while it is applied to the active layer. */
+  function isApplied(id: string): boolean {
+    const a = editor.activeLayer?.adjustments;
+    if (!a) return false;
     switch (id) {
-      case 'brightness': modals.brightnessOpen = true; break;
-      case 'hue-saturation': modals.hueSatOpen = true; break;
-      case 'levels': modals.levelsOpen = true; break;
-      case 'curves': modals.curvesOpen = true; break;
-      case 'exposure': editor.adjustLayer(editor.activeLayerId, 'exposure', 50); break;
-      case 'vibrance': modals.vibranceOpen = true; break;
-      case 'color-balance': modals.colorBalanceOpen = true; break;
-      case 'b&w': editor.adjustLayer(editor.activeLayerId, 'grayscale', true); break;
-      case 'photo-filter': modals.photoFilterOpen = true; break;
-      case 'invert': editor.adjustLayer(editor.activeLayerId, 'invert', true); break;
-      default: ui.addNotification(`${id} — coming soon`, 'info'); break;
+      case 'brightness': return !!(a.brightness || a.contrast);
+      case 'levels': return !!a.levels;
+      case 'curves': return !!a.curves;
+      case 'exposure': return !!a.exposure;
+      case 'vibrance': return !!a.vibrance;
+      case 'hue-sat': return !!(a.hue || a.saturation || a.lightness);
+      case 'color-balance': return !!(a.colorBalance?.red || a.colorBalance?.green || a.colorBalance?.blue);
+      case 'bw': return !!a.bw || a.grayscale;
+      case 'photo-filter': return !!a.photoFilter?.density;
+      case 'channel-mixer': return !!a.channelMixer;
     }
+    return false;
   }
 </script>
 
@@ -45,11 +45,10 @@
       <p class="section-label">Add an adjustment</p>
       <div class="adj-grid">
         {#each adjustmentItems as item}
-          {@const Icon = iconMap[item.icon]}
+          {const Icon = $derived(iconMap[item.icon])}
           <button
-            class="adj-btn"
-            class:active={activeAdjustment === item.id}
-            onclick={() => selectAdjustment(item.id)}
+            class={['adj-btn', { active: isApplied(item.id) }]}
+            onclick={() => runAction(item.id)}
             title={item.label}
           >
             {#if Icon}

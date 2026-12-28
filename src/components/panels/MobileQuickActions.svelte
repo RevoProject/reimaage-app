@@ -1,17 +1,18 @@
 <script lang="ts">
   import { ui } from '../../stores/ui.svelte';
-  import {
-    Crop, Maximize2, RotateCw, BarChart3, TrendingUp,
-    X, Scissors
-  } from 'lucide-svelte';
+  import { quickActions } from '../../data/quickActions';
+  import { runAction } from '../../services/actions';
+  import { Crop, Maximize2, RotateCw, BarChart3, TrendingUp, Scissors, Sun, Triangle, Volume2, X } from '@lucide/svelte';
 
-  const actions = [
-    { id: 'crop', label: 'Crop', icon: Crop },
-    { id: 'resize', label: 'Resize', icon: Maximize2 },
-    { id: 'rotate', label: 'Rotate', icon: RotateCw },
-    { id: 'levels', label: 'Levels', icon: BarChart3 },
-    { id: 'curves', label: 'Curves', icon: TrendingUp },
-  ];
+  const icons: Record<string, any> = { Crop, Maximize2, RotateCw, BarChart3, TrendingUp, Scissors, Sun, Triangle, Volume2 };
+
+  let showAll = $state(false);
+  const actions = $derived(showAll ? quickActions : quickActions.slice(0, 5));
+
+  function run(action: string) {
+    ui.mobileQuickActionsOpen = false;
+    runAction(action);
+  }
 </script>
 
 {#if ui.mobileQuickActionsOpen}
@@ -24,17 +25,18 @@
     </div>
     <div class="sheet-content">
       <div class="action-row">
-        {#each actions as action}
-          <button class="action-item" onclick={() => ui.selectQuickAction(action.id)}>
+        {#each actions as action (action.id)}
+          {const Icon = $derived(icons[action.icon])}
+          <button class="action-item" onclick={() => run(action.action)}>
             <div class="action-icon">
-              <action.icon size={18} strokeWidth={1.5} />
+              <Icon size={18} strokeWidth={1.5} />
             </div>
             <span>{action.label}</span>
           </button>
         {/each}
       </div>
-      <button class="view-all" onclick={() => ui.toggleMobileQuickActions()}>
-        View all
+      <button class="view-all" onclick={() => showAll = !showAll}>
+        {showAll ? 'Show less' : 'View all'}
       </button>
     </div>
   </div>

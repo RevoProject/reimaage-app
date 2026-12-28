@@ -1,18 +1,29 @@
 <script lang="ts">
+  import { Star } from '@lucide/svelte';
   import type { Asset } from '../../types/editor';
 
-  let { asset }: { asset: Asset } = $props();
+  let { asset, onadd, onfavorite }: { asset: Asset; onadd: () => void; onfavorite: () => void } = $props();
 
-  const colors = ['#2D4A3E', '#3A5A4A', '#4A6A5A', '#5A7A6A', '#3A4A5A'];
-  const bgColor = $derived(colors[Math.floor(asset.name.length % colors.length)]);
+  let thumbEl: HTMLCanvasElement | undefined = $state();
+
+  $effect(() => {
+    if (!thumbEl) return;
+    const { canvas } = asset;
+    const ctx = thumbEl.getContext('2d')!;
+    const scale = Math.max(thumbEl.width / canvas.width, thumbEl.height / canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, thumbEl.width, thumbEl.height);
+    ctx.drawImage(canvas, (thumbEl.width - canvas.width * scale) / 2, (thumbEl.height - canvas.height * scale) / 2, canvas.width * scale, canvas.height * scale);
+  });
 </script>
 
 <div class="asset-thumb">
-  <div class="thumb-image" style="background: linear-gradient(135deg, {bgColor}, {bgColor}dd)">
-    <div class="thumb-overlay">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.5" opacity="0.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-    </div>
-  </div>
+  <button class="thumb-image" onclick={onadd} title="Add “{asset.name}” as a layer">
+    <canvas bind:this={thumbEl} width="160" height="112"></canvas>
+  </button>
+  <button class={['favorite', { on: asset.favorite }]} onclick={onfavorite} title={asset.favorite ? 'Remove from Favorites' : 'Add to Favorites'}>
+    <Star size={10} fill={asset.favorite ? 'currentColor' : 'none'} />
+  </button>
   <span class="thumb-name">{asset.name}</span>
 </div>
 
@@ -23,9 +34,11 @@
     align-items: center;
     gap: 3px;
     flex-shrink: 0;
-    cursor: pointer;
+    position: relative;
   }
   .thumb-image {
+    padding: 0;
+    background: var(--bg-secondary);
     width: 80px;
     height: 56px;
     border-radius: var(--radius-md);
@@ -37,14 +50,9 @@
   .asset-thumb:hover .thumb-image {
     border-color: var(--accent);
   }
-  .thumb-overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.15);
-  }
+  .thumb-image canvas { display: block; width: 100%; height: 100%; }
+  .favorite { position: absolute; top: 2px; right: 2px; display: flex; padding: 3px; border-radius: var(--radius-sm); color: white; background: rgba(0, 0, 0, 0.5); opacity: 0; }
+  .favorite.on, .asset-thumb:hover .favorite, .favorite:focus-visible { opacity: 1; }
   .thumb-name {
     font-size: 9px;
     color: var(--text-muted);

@@ -1,4 +1,6 @@
-import { canvasToBlob, downloadBlob, loadImageFromFile, createCanvasFromImage } from './imageUtils';
+import { editor } from '../stores/editor.svelte';
+import { drawLayers, makeCanvas, type LayerPreview } from '../lib/rendering/composite';
+import { canvasToBlob, downloadBlob, safeFilename, validateDimensions } from './imageUtils';
 
 export interface ExportOptions {
   filename: string;
@@ -10,32 +12,39 @@ export interface ExportOptions {
 }
 
 export async function exportCanvas(sourceCanvas: HTMLCanvasElement, options: ExportOptions): Promise<void> {
-  let exportCanvas: HTMLCanvasElement;
-
-  if (sourceCanvas.width !== options.width || sourceCanvas.height !== options.height) {
-    exportCanvas = document.createElement('canvas');
-    exportCanvas.width = options.width;
-    exportCanvas.height = options.height;
-    const ctx = exportCanvas.getContext('2d')!;
-    if (options.format === 'jpeg') {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-    }
-    ctx.drawImage(sourceCanvas, 0, 0, options.width, options.height);
-  } else {
-    exportCanvas = sourceCanvas;
+  validateDimensions(options.width, options.height);
+  const quality = Math.min(100, Math.max(0, Number.isFinite(options.quality) ? options.quality : 90));
+  const exportCanvas = document.createElement('canvas');
+  exportCanvas.width = options.width;
+  exportCanvas.height = options.height;
+  const ctx = exportCanvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  if (options.format === 'jpeg') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
   }
+  ctx.drawImage(sourceCanvas, 0, 0, options.width, options.height);
 
   const mimeType = options.format === 'png' ? 'image/png' : options.format === 'jpeg' ? 'image/jpeg' : 'image/webp';
-  const quality = (options.format === 'jpeg' || options.format === 'webp') ? options.quality / 100 : undefined;
-  const blob = await canvasToBlob(exportCanvas, mimeType, quality as number | undefined);
+  const encodedQuality = (options.format === 'jpeg' || options.format === 'webp') ? quality / 100 : undefined;
+  const blob = await canvasToBlob(exportCanvas, mimeType, encodedQuality);
+  if (blob.type !== mimeType) throw new Error(`this browser cannot write ${options.format.toUpperCase()} files`);
   const ext = options.format === 'png' ? '.png' : options.format === 'jpeg' ? '.jpg' : '.webp';
-  downloadBlob(blob, `${options.filename}${ext}`);
+  downloadBlob(blob, `${safeFilename(options.filename)}${ext}`);
 }
 
-export async function quickExportPng(sourceCanvas: HTMLCanvasElement, filename: string): Promise<void> {
-  const blob = await canvasToBlob(sourceCanvas, 'image/png');
-  downloadBlob(blob, `${filename}.png`);
+/** The finished picture with real transparency and without anything that belongs only to the view. */
+export function exportDocument(reuse?: HTMLCanvasElement | null, preview?: LayerPreview | null): HTMLCanvasElement {
+  const { width, height, background } = editor.canvas;
+  const canvas = reuse?.width === width && reuse.height === height ? reuse : makeCanvas(width, height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, width, height);
+  if (background !== 'transparent') {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+  }
+  drawLayers(ctx, editor.layers, editor.layerCanvases, width, height, preview);
+  return canvas;
 }
 
 export function estimateFileSize(width: number, height: number, format: 'png' | 'jpeg' | 'webp', quality: number): string {

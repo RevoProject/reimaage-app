@@ -1,7 +1,7 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { Eye, Lock } from 'lucide-svelte';
+  import { Eye, Lock } from '@lucide/svelte';
   import ContextMenu from './ContextMenu.svelte';
   import type { Layer } from '../../types/editor';
 
@@ -67,6 +67,7 @@
       case 'rename': handleRename(); break;
       case 'duplicate': editor.duplicateLayer(layer.id); break;
       case 'delete': editor.deleteLayer(layer.id); break;
+      case 'lock': editor.toggleLayerLock(layer.id); break;
       case 'visibility': editor.toggleLayerVisibility(layer.id); break;
       case 'move-up': editor.moveLayerUp(layer.id); break;
       case 'move-down': editor.moveLayerDown(layer.id); break;
@@ -98,7 +99,7 @@
   }
 
   $effect(() => {
-    const _ = [editor.layerCanvases, editor.activeLayerId, layer.id];
+    void [editor.contentVersion, editor.canvas.width, editor.canvas.height, layer.id];
     if (!thumbCanvas) return;
     const canvas = thumbCanvas;
     const ctx = canvas.getContext('2d');
@@ -115,14 +116,12 @@
       }
     }
 
-    if (layer.type === 'adjustment') {
-      ctx.fillStyle = 'rgba(124, 92, 235, 0.2)';
-      ctx.fillRect(0, 0, 28, 28);
-    } else {
-      const layerCanvas = editor.getLayerCanvas(layer.id);
-      if (layerCanvas && layerCanvas.width > 0 && layerCanvas.height > 0) {
-        ctx.drawImage(layerCanvas, 0, 0, 28, 28);
-      }
+    const layerCanvas = editor.getLayerCanvas(layer.id);
+    if (layerCanvas) {
+      const scale = 28 / Math.max(editor.canvas.width, editor.canvas.height);
+      ctx.translate((28 - editor.canvas.width * scale) / 2, (28 - editor.canvas.height * scale) / 2);
+      ctx.scale(scale, scale);
+      ctx.drawImage(layerCanvas, layer.x, layer.y);
     }
   });
 
@@ -140,6 +139,7 @@
     { label: 'Round Corners...', action: 'round-corners' },
     { label: '', action: '', type: 'separator' as const },
     { label: 'Hide/Show', action: 'visibility' },
+    { label: 'Lock/Unlock', action: 'lock' },
     { label: '', action: '', type: 'separator' as const },
     { label: 'Move Up', action: 'move-up' },
     { label: 'Move Down', action: 'move-down' },
@@ -149,12 +149,7 @@
 </script>
 
 <div
-  class="layer-item"
-  class:active={editor.activeLayerId === layer.id}
-  class:hidden={!layer.visible}
-  class:dragging={isDragging}
-  class:drop-above={dropPosition === 'before'}
-  class:drop-below={dropPosition === 'after'}
+  class={['layer-item', { active: editor.activeLayerId === layer.id, hidden: !layer.visible, dragging: isDragging, 'drop-above': dropPosition === 'before', 'drop-below': dropPosition === 'after' }]}
   onclick={() => editor.selectLayer(layer.id)}
   oncontextmenu={handleContextMenu}
   ondblclick={openBlendingOptions}
@@ -168,8 +163,8 @@
   role="button"
   tabindex="0"
 >
-  <button class="visibility-btn" onclick={toggleVisibility} title={layer.visible ? 'Hide' : 'Show'}>
-    <span class="eye-wrap" class:dimmed={!layer.visible}>
+  <button class="visibility-btn" onclick={toggleVisibility} ondblclick={(e) => e.stopPropagation()} title={layer.visible ? 'Hide' : 'Show'}>
+    <span class={['eye-wrap', { dimmed: !layer.visible }]}>
       <Eye size={12} />
     </span>
   </button>
@@ -191,7 +186,7 @@
   {/if}
 
   {#if layer.mask}
-    <button class="mask-edit-btn" class:editing={editor.editingMaskLayerId === layer.id}
+    <button class={['mask-edit-btn', { editing: editor.editingMaskLayerId === layer.id }]}
       title={editor.editingMaskLayerId === layer.id ? 'Stop editing mask' : 'Edit mask'}
       onclick={(e) => { e.stopPropagation();
         if (editor.editingMaskLayerId === layer.id) editor.stopMaskEditing();
@@ -204,7 +199,8 @@
   <button class="fx-btn" title="Blending Options" onclick={(e) => { e.stopPropagation(); openBlendingOptions(); }}>fx</button>
 
   {#if layer.locked}
-    <span class="lock-icon-wrap"><Lock size={10} /></span>
+    <button class="lock-icon-wrap" title="Unlock layer" aria-label="Unlock layer" ondblclick={(e) => e.stopPropagation()}
+      onclick={(e) => { e.stopPropagation(); editor.toggleLayerLock(layer.id); }}><Lock size={10} /></button>
   {/if}
 </div>
 
@@ -227,7 +223,7 @@
   .layer-thumbnail canvas { display: block; width: 28px; height: 28px; border-radius: 3px; }
   .layer-name { font-size: 11px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mask-thumb { color: var(--text-muted); display: flex; flex-shrink: 0; }
-  .lock-icon-wrap { color: var(--text-muted); display: flex; flex-shrink: 0; }
+  .lock-icon-wrap { padding: 0; color: var(--text-muted); display: flex; flex-shrink: 0; }
   .eye-wrap { display: flex; color: var(--text-muted); }
   .eye-wrap.dimmed { opacity: 0.3; }
   .fx-btn { font-size: 9px; font-weight: 700; font-style: italic; color: var(--text-muted); padding: 1px 4px; border-radius: 3px; flex-shrink: 0; line-height: 1; }

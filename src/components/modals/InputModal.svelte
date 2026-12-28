@@ -1,6 +1,6 @@
 <script lang="ts">
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
   import { tick } from 'svelte';
 
   let inputEl: HTMLInputElement | undefined = $state();
@@ -19,7 +19,8 @@
   }
 
   function confirm() {
-    const trimmed = localValue.trim();
+    // A number field hands over a number, or null when it is empty.
+    const trimmed = String(localValue ?? '').trim();
     if (!trimmed) {
       shakeError = true;
       setTimeout(() => { shakeError = false; }, 400);
@@ -81,8 +82,7 @@
           placeholder={modals.inputPlaceholder}
           min={modals.inputMin}
           max={modals.inputMax}
-          class="modal-input"
-          class:shake={shakeError}
+          class={['modal-input', { shake: shakeError }]}
           onkeydown={onKeydown}
         />
         {#if shakeError}

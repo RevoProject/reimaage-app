@@ -1,5 +1,7 @@
 import { loadImageFromFile, createCanvasFromImage } from './imageUtils';
 
+export const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp';
+
 export interface OpenedImage {
   canvas: HTMLCanvasElement;
   name: string;
@@ -7,68 +9,20 @@ export interface OpenedImage {
   height: number;
 }
 
-export async function openImageFile(): Promise<OpenedImage | null> {
-  return new Promise((resolve) => {
+/** Resolves to null when the dialog is closed without a choice. */
+export function pickFile(accept: string): Promise<File | null> {
+  return new Promise(resolve => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) { resolve(null); return; }
-      try {
-        const img = await loadImageFromFile(file);
-        const canvas = createCanvasFromImage(img);
-        resolve({
-          canvas,
-          name: file.name,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-        });
-      } catch {
-        resolve(null);
-      }
-    };
+    input.accept = accept;
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    input.oncancel = () => resolve(null);
     input.click();
   });
 }
 
-export async function openProjectFile(): Promise<string | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.reevimg,.reimage,.json';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) { resolve(null); return; }
-      try {
-        const text = await file.text();
-        resolve(text);
-      } catch {
-        resolve(null);
-      }
-    };
-    input.click();
-  });
-}
-
-export async function importImageFile(): Promise<OpenedImage | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) { resolve(null); return; }
-      try {
-        const img = await loadImageFromFile(file);
-        const canvas = createCanvasFromImage(img);
-        resolve({ canvas, name: file.name, width: img.naturalWidth, height: img.naturalHeight });
-      } catch { resolve(null); }
-    };
-    input.click();
-  });
-}
-
-export function acceptedImageTypes(): string[] {
-  return ['image/png', 'image/jpeg', 'image/webp'];
+export async function readImage(file: File): Promise<OpenedImage> {
+  const img = await loadImageFromFile(file);
+  const canvas = createCanvasFromImage(img);
+  return { canvas, name: file.name, width: canvas.width, height: canvas.height };
 }

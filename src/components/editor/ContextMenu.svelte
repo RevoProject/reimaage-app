@@ -1,13 +1,17 @@
 <script lang="ts">
-  let { x = 0, y = 0, items = [], onclose = () => {}, onaction = (_action: string) => {} } = $props<{
+  let { x = 0, y = 0, items = [], onclose = () => {}, onaction = (_action: string) => {} }: {
     x: number;
     y: number;
     items: Array<{ label: string; action: string; icon?: any; shortcut?: string; disabled?: boolean; danger?: boolean; type?: 'separator' }>;
     onclose: () => void;
     onaction: (action: string) => void;
-  }>();
+  } = $props();
 
   let menuEl: HTMLDivElement | undefined = $state();
+
+  // Keep the whole menu inside the window.
+  let left = $derived(menuEl ? Math.max(4, Math.min(x, window.innerWidth - menuEl.offsetWidth - 4)) : x);
+  let top = $derived(menuEl ? Math.max(4, Math.min(y, window.innerHeight - menuEl.offsetHeight - 4)) : y);
 
   $effect(() => {
     function handleClick(e: MouseEvent) {
@@ -25,15 +29,13 @@
   });
 </script>
 
-<div class="ctx-menu" style="left:{x}px;top:{y}px" bind:this={menuEl} role="menu">
+<div class="ctx-menu" style="left:{left}px;top:{top}px" bind:this={menuEl} role="menu">
   {#each items as item}
     {#if item.type === 'separator'}
       <div class="ctx-sep"></div>
     {:else}
       <button
-        class="ctx-item"
-        class:disabled={item.disabled}
-        class:danger={item.danger}
+        class={['ctx-item', { disabled: item.disabled, danger: item.danger }]}
         role="menuitem"
         onclick={() => { if (!item.disabled) { onaction(item.action); onclose(); } }}
       >

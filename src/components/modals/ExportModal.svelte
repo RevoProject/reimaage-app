@@ -1,8 +1,10 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { exportCanvas, estimateFileSize } from '../../services/exportService';
-  import { X, Link, Unlink } from 'lucide-svelte';
+  import { exportCanvas, exportDocument, estimateFileSize } from '../../services/exportService';
+  import { ui } from '../../stores/ui.svelte';
+  import { isValidSize } from '../../services/imageUtils';
+  import { X, Link, Unlink } from '@lucide/svelte';
 
   let filename = $state('export');
   let format = $state<'png' | 'jpeg' | 'webp'>('png');
@@ -38,17 +40,14 @@
 
   async function doExport() {
     if (exporting) return;
-    if (!editor.mainCanvas) {
-      alert('No canvas available for export');
-      return;
-    }
     exporting = true;
     try {
-      await exportCanvas(editor.mainCanvas, { filename, format, width, height, quality, maintainAspect: lockAspect });
+      await exportCanvas(exportDocument(), { filename, format, width, height, quality, maintainAspect: lockAspect });
       modals.exportOpen = false;
+      ui.notify('Image exported.', 'success');
     } catch (err) {
       console.error('Export failed:', err);
-      alert('Export failed. Please try again.');
+      ui.notify(err instanceof Error ? `Export failed: ${err.message}.` : 'Export failed.', 'error');
     } finally {
       exporting = false;
     }
@@ -73,22 +72,22 @@
           <!-- svelte-ignore a11y_label_has_associated_control -->
           <label id="fmt-label">Format</label>
           <div class="format-row">
-            <button class="fmt-btn" class:active={format === 'png'} onclick={() => format = 'png'}>PNG</button>
-            <button class="fmt-btn" class:active={format === 'jpeg'} onclick={() => format = 'jpeg'}>JPG</button>
-            <button class="fmt-btn" class:active={format === 'webp'} onclick={() => format = 'webp'}>WebP</button>
+            <button class={['fmt-btn', { active: format === 'png' }]} onclick={() => format = 'png'}>PNG</button>
+            <button class={['fmt-btn', { active: format === 'jpeg' }]} onclick={() => format = 'jpeg'}>JPG</button>
+            <button class={['fmt-btn', { active: format === 'webp' }]} onclick={() => format = 'webp'}>WebP</button>
           </div>
         </div>
         <div class="field-row">
           <div class="field">
             <label for="ex-width">Width</label>
-            <input id="ex-width" type="number" min="1" max="10000" value={width} oninput={onWidthInput} />
+            <input id="ex-width" type="number" min="1" max="16384" value={width} oninput={onWidthInput} />
           </div>
-          <button class="lock-btn" class:active={lockAspect} onclick={() => lockAspect = !lockAspect}>
+          <button class={['lock-btn', { active: lockAspect }]} onclick={() => lockAspect = !lockAspect}>
             {#if lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
           </button>
           <div class="field">
             <label for="ex-height">Height</label>
-            <input id="ex-height" type="number" min="1" max="10000" value={height} oninput={onHeightInput} />
+            <input id="ex-height" type="number" min="1" max="16384" value={height} oninput={onHeightInput} />
           </div>
         </div>
         {#if format === 'jpeg'}
@@ -112,7 +111,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-cancel" onclick={close}>Cancel</button>
-        <button class="btn-primary" onclick={doExport} disabled={exporting}>
+        <button class="btn-primary" onclick={doExport} disabled={exporting || !isValidSize(width, height)}>
           {#if exporting}Exporting...{:else}Export{/if}
         </button>
       </div>

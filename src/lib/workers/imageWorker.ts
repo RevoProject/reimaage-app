@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import type { WorkerJob, WorkerResponse } from './workerTypes';
+import { floodFill, runFilter } from '../pixels';
 
 self.onmessage = (e: MessageEvent<WorkerJob>) => {
   const job = e.data;
@@ -17,6 +18,7 @@ self.onmessage = (e: MessageEvent<WorkerJob>) => {
 function processJob(job: WorkerJob): any {
   switch (job.type) {
     case 'flood-fill': return processFloodFill(job.data);
+    case 'filter': return runFilter(job.data.name, job.data.pixels, job.data.width, job.data.height, job.data.params);
     case 'feather-mask': return processFeatherMask(job.data);
     case 'expand-mask': return processExpandMask(job.data);
     case 'contract-mask': return processContractMask(job.data);
@@ -30,33 +32,12 @@ function processFloodFill(data: { imageData: { data: ArrayBuffer; width: number;
   const d = new Uint8ClampedArray(imageData.data);
   const w = imageData.width;
   const h = imageData.height;
-  const startIdx = (startY * w + startX) * 4;
-  const sr = d[startIdx], sg = d[startIdx + 1], sb = d[startIdx + 2];
-
-  const mask = new Uint8ClampedArray(w * h * 4);
-  const visited = new Uint8Array(w * h);
-  const queue = [startX + startY * w];
-  visited[startX + startY * w] = 1;
-
-  while (queue.length > 0) {
-    const idx = queue.shift()!;
-    const di = idx * 4;
-    const dr = Math.abs(d[di] - sr);
-    const dg = Math.abs(d[di + 1] - sg);
-    const db = Math.abs(d[di + 2] - sb);
-
-    if (dr <= tolerance && dg <= tolerance && db <= tolerance) {
-      mask[di] = 255; mask[di + 1] = 255; mask[di + 2] = 255; mask[di + 3] = 255;
-      const neighbors = [idx - 1, idx + 1, idx - w, idx + w];
-      for (const n of neighbors) {
-        if (n >= 0 && n < w * h && !visited[n]) {
-          visited[n] = 1;
-          queue.push(n);
-        }
-      }
-    }
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || startX < 0 || startX >= w || startY < 0 || startY >= h) {
+    throw new Error('Invalid flood-fill bounds');
   }
-
+  const selected = floodFill(d, w, h, [startY * w + startX], Math.max(0, Math.min(255, tolerance)));
+  const mask = new Uint8ClampedArray(w * h * 4);
+  for (let p = 0; p < selected.length; p++) if (selected[p]) mask.fill(255, p * 4, p * 4 + 4);
   return { width: w, height: h, maskData: mask.buffer };
 }
 

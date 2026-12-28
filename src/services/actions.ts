@@ -1,0 +1,199 @@
+/** Every command of the application. Menus, search, shortcuts and buttons all end up here. */
+import { editor } from '../stores/editor.svelte';
+import { modals } from '../stores/modals.svelte';
+import { ui } from '../stores/ui.svelte';
+import { effects } from '../data/effects';
+import { clearRecoveryData } from '../lib/persistence/projectRecovery';
+import type { ToolId } from '../types/editor';
+import { exportCanvas, exportDocument } from './exportService';
+import { IMAGE_TYPES, pickFile, readImage, type OpenedImage } from './fileService';
+import { downloadBlob, safeFilename } from './imageUtils';
+import { deserializeProject } from './projectSerializer';
+import { importSvgAsRaster } from './svgImporter';
+
+export async function confirmDiscard(): Promise<boolean> {
+  return !editor.projectModified ||
+    modals.showConfirm(`"${editor.projectName}" has unsaved changes. Continue and discard them?`);
+}
+
+function hasTransparency(canvas: HTMLCanvasElement): boolean {
+  const d = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return true;
+  return false;
+}
+
+function openAsProject(img: OpenedImage) {
+  editor.setProject(img.name.replace(/\.[^.]+$/, ''), img.width, img.height, hasTransparency(img.canvas) ? 'transparent' : '#ffffff', img.canvas);
+}
+
+/** Opens any supported file as the current project. */
+export async function openFile(file: File): Promise<void> {
+  const name = file.name.toLowerCase();
+  try {
+    if (/\.(reevimg|reimage|json)$/.test(name)) {
+      const data = deserializeProject(await file.text());
+      if (await confirmDiscard()) await editor.loadProject(data);
+    } else if (name.endsWith('.psd')) {
+      const { readPsdLayers } = await import('./psd');
+      const psd = await readPsdLayers(file);
+      if (await confirmDiscard()) editor.loadLayers(file.name.replace(/\.[^.]+$/, ''), psd.width, psd.height, 'transparent', psd.items);
+    } else {
+      const img = name.endsWith('.svg') ? await importSvgAsRaster(file) : await readImage(file);
+      if (await confirmDiscard()) openAsProject(img);
+    }
+  } catch (err) {
+    console.error(err);
+    ui.notify(`Could not open "${file.name}". The file is damaged or not supported.`, 'error');
+  }
+}
+
+export async function importFileAsLayer(file: File): Promise<void> {
+  try {
+    const img = file.name.toLowerCase().endsWith('.svg') ? await importSvgAsRaster(file) : await readImage(file);
+    editor.addImageLayer(img.canvas, img.name);
+  } catch (err) {
+    console.error(err);
+    ui.notify(`Could not import "${file.name}". The file is damaged or not supported.`, 'error');
+  }
+}
+
+async function pick(accept: string, use: (file: File) => Promise<void>) {
+  const file = await pickFile(accept);
+  if (file) await use(file);
+}
+
+async function saveProject(askName = false) {
+  if (askName) {
+    const name = await modals.showInput({ title: 'Save Project As', value: editor.projectName, placeholder: 'Project name' });
+    if (name === null) return;
+    editor.projectName = name;
+  }
+  try {
+    const blob = new Blob([JSON.stringify(editor.getProjectData())], { type: 'application/json' });
+    downloadBlob(blob, `${safeFilename(editor.projectName)}.reevimg`);
+    editor.markSaved();
+    await clearRecoveryData();
+    ui.notify('Project saved.', 'success');
+  } catch (err) {
+    console.error(err);
+    ui.notify('The project could not be saved.', 'error');
+  }
+}
+
+async function savePsd() {
+  try {
+    const { exportPsd } = await import('./psd');
+    downloadBlob(await exportPsd(), `${safeFilename(editor.projectName)}.psd`);
+    ui.notify('PSD exported.', 'success');
+  } catch (err) {
+    console.error(err);
+    ui.notify('PSD export failed.', 'error');
+  }
+}
+
+async function quickExport() {
+  const { width, height } = editor.canvas;
+  try {
+    await exportCanvas(exportDocument(), { filename: editor.projectName, format: 'png', width, height, quality: 100, maintainAspect: true });
+    ui.notify('PNG exported.', 'success');
+  } catch (err) {
+    console.error(err);
+    ui.notify('Export failed.', 'error');
+  }
+}
+
+/** Uses the system share sheet where there is one, otherwise opens the export dialog. */
+async function share() {
+  const blob = await new Promise<Blob | null>(resolve => exportDocument().toBlob(resolve, 'image/png'));
+  const file = blob && new File([blob], `${safeFilename(editor.projectName)}.png`, { type: 'image/png' });
+  if (!file || !navigator.canShare?.({ files: [file] })) { modals.exportOpen = true; return; }
+  try {
+    await navigator.share({ files: [file], title: editor.projectName });
+  } catch (err) {
+    if ((err as Error).name !== 'AbortError') modals.exportOpen = true;
+  }
+}
+
+async function selectionAmount(title: string, value: string, use: (px: number) => void) {
+  if (!editor.selection.mask) { ui.notify('Select an area first.', 'info'); return; }
+  const input = await modals.showInput({ title: `${title} (pixels)`, value, type: 'number', min: '1', max: '250' });
+  if (input !== null) use(parseFloat(input));
+}
+
+const actions: Record<string, () => unknown> = {
+  'new-project': () => { modals.newProjectOpen = true; },
+  'open-image': () => pick(`${IMAGE_TYPES},.svg,.psd`, openFile),
+  'open-project': () => pick('.reevimg,.reimage,.json', openFile),
+  'import-layer': () => pick(IMAGE_TYPES, importFileAsLayer),
+  'import-svg': () => pick('.svg,image/svg+xml', importFileAsLayer),
+  'import-psd': () => pick('.psd', openFile),
+  'save': () => saveProject(),
+  'save-as': () => saveProject(true),
+  'export': () => { modals.exportOpen = true; },
+  'quick-export-png': quickExport,
+  'export-psd': savePsd,
+  'share': share,
+  'close': async () => { if (await confirmDiscard()) editor.setProject('Untitled', 1280, 720, '#ffffff'); },
+  'undo': editor.undo,
+  'redo': editor.redo,
+  'cut': () => editor.cutSelection(),
+  'copy': () => editor.copySelection(),
+  'paste': () => editor.pasteClipboard(),
+  'delete': () => editor.clearSelection(),
+  'image-size': () => { modals.imageSizeOpen = true; },
+  'canvas-size': () => { modals.canvasSizeOpen = true; },
+  'rotate-left': () => editor.rotateCanvas(-90),
+  'rotate-right': () => editor.rotateCanvas(90),
+  'flip-h': () => editor.flipCanvas(true),
+  'flip-v': () => editor.flipCanvas(false),
+  'add-layer': () => editor.addLayer(),
+  'duplicate-layer': () => editor.duplicateLayer(editor.activeLayerId),
+  'delete-layer': () => editor.deleteLayer(editor.activeLayerId),
+  'merge-down': () => editor.mergeDown(),
+  'flatten': () => editor.flattenImage(),
+  'layer-styles': () => { modals.blendingOptionsLayerId = editor.activeLayerId; modals.blendingOptionsOpen = true; },
+  'mask-from-selection': () => editor.addLayerMaskFromSelection(),
+  'mask-reveal-all': () => editor.addLayerMaskRevealAll(),
+  'mask-hide-all': () => editor.addLayerMaskHideAll(),
+  'mask-delete': () => editor.deleteLayerMask(),
+  'mask-toggle': () => editor.toggleLayerMask(),
+  'select-all': () => editor.selectAll(),
+  'deselect': () => editor.deselect(),
+  'select-inverse': () => editor.selectInverse(),
+  'select-feather': () => selectionAmount('Feather', '5', px => editor.selectFeather(px)),
+  'select-expand': () => selectionAmount('Expand', '10', px => editor.selectExpand(px)),
+  'select-contract': () => selectionAmount('Contract', '10', px => editor.selectContract(px)),
+  'brightness': () => { modals.brightnessOpen = true; },
+  'levels': () => { modals.levelsOpen = true; },
+  'curves': () => { modals.curvesOpen = true; },
+  'hue-sat': () => { modals.hueSatOpen = true; },
+  'invert': () => editor.invertLayer(),
+  'zoom-in': () => editor.zoomIn(),
+  'zoom-out': () => editor.zoomOut(),
+  'fit-screen': () => editor.fitToScreen(),
+  'zoom-100': () => editor.setZoomPreset(100),
+  'toggle-mobile-quick-actions': () => ui.toggleMobileQuickActions(),
+  'toggle-left': () => { const open = !(ui.quickActionsOpen || ui.brushPanelOpen); ui.quickActionsOpen = open; ui.brushPanelOpen = open; },
+  'toggle-quick-actions': () => ui.toggleQuickActions(),
+  'toggle-brush-panel': () => ui.toggleBrushPanel(),
+  'toggle-right-sidebar': () => ui.toggleRightSidebar(),
+  'toggle-histogram': () => ui.toggleHistogram(),
+  'toggle-adjustments': () => ui.toggleAdjustments(),
+  'toggle-layers': () => ui.toggleLayers(),
+  'toggle-history': () => ui.toggleHistory(),
+  'toggle-bottom-bar': () => ui.toggleBottomBar(),
+  'toggle-pixel-grid': () => {
+    ui.pixelGridOn = !ui.pixelGridOn;
+    if (ui.pixelGridOn && editor.canvas.zoom < 800) ui.notify('The pixel grid appears at 800% zoom and above.', 'info');
+  },
+  'shortcuts': () => { modals.shortcutsOpen = true; },
+  'about': () => { modals.aboutOpen = true; },
+};
+
+export const actionIds = Object.keys(actions);
+
+export async function runAction(id: string): Promise<void> {
+  if (id.startsWith('tool:')) editor.setActiveTool(id.slice(5) as ToolId);
+  else if (id in effects) modals.effect = id;
+  else await actions[id]?.();
+}

@@ -11,6 +11,10 @@
   let isMobile = $state(false);
   let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
+  function warnUnsaved(e: BeforeUnloadEvent) {
+    if (editor.projectModified) e.preventDefault();
+  }
+
   function checkBreakpoint() {
     isMobile = window.innerWidth <= 768;
   }
@@ -30,7 +34,9 @@
         adjustmentsOpen: ui.adjustmentsOpen,
         layersOpen: ui.layersOpen,
         bottomBarOpen: ui.bottomBarOpen,
-        loadedFonts: editor.loadedFonts,
+        historyOpen: ui.historyOpen,
+        // Uploaded fonts live only until the page is closed; remembering their names would be misleading.
+        loadedFonts: editor.loadedFonts.filter(name => ![...document.fonts].some(f => f.family.replace(/["']/g, '') === name)),
       });
     }, 500);
   }
@@ -38,12 +44,13 @@
   onMount(() => {
     checkBreakpoint();
     window.addEventListener('resize', checkBreakpoint);
+    window.addEventListener('beforeunload', warnUnsaved);
     registerKeyboardShortcuts();
 
     const saved = loadState();
     if (saved) {
       editor.setActiveTool(saved.activeTool as any);
-      editor.toolOptions = saved.toolOptions;
+      editor.toolOptions = Object.fromEntries(Object.entries(editor.toolOptions).map(([tool, options]) => [tool, { ...options, ...saved.toolOptions[tool] }]));
       editor.fgColor = saved.fgColor;
       editor.bgColor = saved.bgColor;
       ui.quickActionsOpen = saved.quickActionsOpen;
@@ -53,6 +60,7 @@
       ui.adjustmentsOpen = saved.adjustmentsOpen;
       ui.layersOpen = saved.layersOpen;
       ui.bottomBarOpen = saved.bottomBarOpen;
+      ui.historyOpen = saved.historyOpen ?? true;
       editor.loadedFonts = saved.loadedFonts;
     }
 
@@ -68,6 +76,7 @@
 
     return () => {
       window.removeEventListener('resize', checkBreakpoint);
+      window.removeEventListener('beforeunload', warnUnsaved);
       unregisterKeyboardShortcuts();
       if (saveTimeout) clearTimeout(saveTimeout);
     };
@@ -85,6 +94,8 @@
     ui.adjustmentsOpen;
     ui.layersOpen;
     ui.bottomBarOpen;
+    ui.historyOpen;
+    editor.loadedFonts;
     debouncedSave();
   });
 </script>

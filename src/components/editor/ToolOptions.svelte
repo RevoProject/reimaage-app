@@ -1,7 +1,7 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import ColorPicker from './ColorPicker.svelte';
-  import { Link, Unlink, Bold, Italic, Underline } from 'lucide-svelte';
+  import { Link, Unlink, Bold, Italic, Underline } from '@lucide/svelte';
 
   const systemFonts = [
     'Inter', 'Arial', 'Helvetica', 'Times New Roman', 'Georgia', 'Courier New',
@@ -97,18 +97,18 @@
         onchange={(v) => editor.updateToolOption('text', 'strokeColor', v)} />
     </div>
     <div class="opt-group row">
-      <label class="opt-label">Stroke W</label>
-      <input type="number" min="0" max="100" value={editor.toolOptions.text.strokeWidth}
+      <label class="opt-label" for="tool-text-stroke-width">Stroke W</label>
+      <input id="tool-text-stroke-width" type="number" min="0" max="100" value={editor.toolOptions.text.strokeWidth}
         oninput={(e) => editor.updateToolOption('text', 'strokeWidth', parseInt((e.target as HTMLInputElement).value) || 0)}
         class="opt-input num" />
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group">
-      <button class="opt-toggle" class:active={editor.toolOptions.text.italic}
+      <button class={['opt-toggle', { active: editor.toolOptions.text.italic }]}
         onclick={() => editor.updateToolOption('text', 'italic', !editor.toolOptions.text.italic)} title="Italic">
         <Italic size={14} />
       </button>
-      <button class="opt-toggle" class:active={editor.toolOptions.text.underline}
+      <button class={['opt-toggle', { active: editor.toolOptions.text.underline }]}
         onclick={() => editor.updateToolOption('text', 'underline', !editor.toolOptions.text.underline)} title="Underline">
         <Underline size={14} />
       </button>
@@ -129,29 +129,29 @@
 
   {:else if editor.activeTool === 'brush'}
     <div class="opt-group row">
-      <label class="opt-label">Size</label>
-      <input type="range" min="1" max="500" value={editor.toolOptions.brush.size}
+      <label class="opt-label" for="tool-brush-size">Size</label>
+      <input id="tool-brush-size" type="range" min="1" max="500" value={editor.toolOptions.brush.size}
         oninput={(e) => editor.updateToolOption('brush', 'size', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.brush.size}px</span>
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">Opacity</label>
-      <input type="range" min="0" max="100" value={editor.toolOptions.brush.opacity}
+      <label class="opt-label" for="tool-brush-opacity">Opacity</label>
+      <input id="tool-brush-opacity" type="range" min="0" max="100" value={editor.toolOptions.brush.opacity}
         oninput={(e) => editor.updateToolOption('brush', 'opacity', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.brush.opacity}%</span>
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">Flow</label>
-      <input type="range" min="0" max="100" value={editor.toolOptions.brush.flow}
+      <label class="opt-label" for="tool-brush-flow">Flow</label>
+      <input id="tool-brush-flow" type="range" min="0" max="100" value={editor.toolOptions.brush.flow}
         oninput={(e) => editor.updateToolOption('brush', 'flow', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.brush.flow}%</span>
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">Hardness</label>
-      <input type="range" min="0" max="100" value={editor.toolOptions.brush.hardness}
+      <label class="opt-label" for="tool-brush-hardness">Hardness</label>
+      <input id="tool-brush-hardness" type="range" min="0" max="100" value={editor.toolOptions.brush.hardness}
         oninput={(e) => editor.updateToolOption('brush', 'hardness', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.brush.hardness}%</span>
     </div>
@@ -163,22 +163,22 @@
 
   {:else if editor.activeTool === 'eraser'}
     <div class="opt-group row">
-      <label class="opt-label">Size</label>
-      <input type="range" min="1" max="500" value={editor.toolOptions.eraser.size}
+      <label class="opt-label" for="tool-eraser-size">Size</label>
+      <input id="tool-eraser-size" type="range" min="1" max="500" value={editor.toolOptions.eraser.size}
         oninput={(e) => editor.updateToolOption('eraser', 'size', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.eraser.size}px</span>
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">Opacity</label>
-      <input type="range" min="0" max="100" value={editor.toolOptions.eraser.opacity}
+      <label class="opt-label" for="tool-eraser-opacity">Opacity</label>
+      <input id="tool-eraser-opacity" type="range" min="0" max="100" value={editor.toolOptions.eraser.opacity}
         oninput={(e) => editor.updateToolOption('eraser', 'opacity', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.eraser.opacity}%</span>
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">Hardness</label>
-      <input type="range" min="0" max="100" value={editor.toolOptions.eraser.hardness}
+      <label class="opt-label" for="tool-eraser-hardness">Hardness</label>
+      <input id="tool-eraser-hardness" type="range" min="0" max="100" value={editor.toolOptions.eraser.hardness}
         oninput={(e) => editor.updateToolOption('eraser', 'hardness', parseInt((e.target as HTMLInputElement).value))} class="opt-slider" />
       <span class="opt-val">{editor.toolOptions.eraser.hardness}%</span>
     </div>
@@ -202,15 +202,15 @@
         onchange={(v) => editor.updateToolOption('shape', 'stroke', v)} />
     </div>
     <div class="opt-group row">
-      <label class="opt-label">Stroke W</label>
-      <input type="number" min="0" max="100" value={editor.toolOptions.shape.strokeWidth}
+      <label class="opt-label" for="tool-shape-stroke-width">Stroke W</label>
+      <input id="tool-shape-stroke-width" type="number" min="0" max="100" value={editor.toolOptions.shape.strokeWidth}
         oninput={(e) => editor.updateToolOption('shape', 'strokeWidth', parseInt((e.target as HTMLInputElement).value) || 0)}
         class="opt-input num" />
     </div>
 
   {:else if editor.activeTool === 'crop'}
     <div class="opt-group">
-      <button class="opt-toggle" class:active={editor.toolOptions.crop.lockAspect}
+      <button class={['opt-toggle', { active: editor.toolOptions.crop.lockAspect }]}
         onclick={() => editor.updateToolOption('crop', 'lockAspect', !editor.toolOptions.crop.lockAspect)}
         title="Lock aspect ratio">
         {#if editor.toolOptions.crop.lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
@@ -235,27 +235,27 @@
     </div>
     <div class="opt-sep"></div>
     <div class="opt-group row">
-      <label class="opt-label">W</label>
-      <input type="number" min="1" value={editor.toolOptions.crop.aspectW || ''}
+      <label class="opt-label" for="tool-crop-aspect-w">W</label>
+      <input id="tool-crop-aspect-w" type="number" min="1" value={editor.toolOptions.crop.aspectW || ''}
         oninput={(e) => editor.updateToolOption('crop', 'aspectW', parseInt((e.target as HTMLInputElement).value) || 0)}
         class="opt-input num" placeholder="Auto" />
     </div>
     <div class="opt-group row">
-      <label class="opt-label">H</label>
-      <input type="number" min="1" value={editor.toolOptions.crop.aspectH || ''}
+      <label class="opt-label" for="tool-crop-aspect-h">H</label>
+      <input id="tool-crop-aspect-h" type="number" min="1" value={editor.toolOptions.crop.aspectH || ''}
         oninput={(e) => editor.updateToolOption('crop', 'aspectH', parseInt((e.target as HTMLInputElement).value) || 0)}
         class="opt-input num" placeholder="Auto" />
     </div>
 
   {:else if editor.activeTool === 'move'}
     <div class="opt-group">
-      <button class="opt-toggle" class:active={editor.autoSelect}
+      <button class={['opt-toggle', { active: editor.autoSelect }]}
         onclick={() => editor.autoSelect = !editor.autoSelect}>
         Auto-Select
       </button>
     </div>
     <div class="opt-group">
-      <button class="opt-toggle" class:active={editor.showTransformControls}
+      <button class={['opt-toggle', { active: editor.showTransformControls }]}
         onclick={() => editor.showTransformControls = !editor.showTransformControls}>
         Transform Controls
       </button>

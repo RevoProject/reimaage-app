@@ -21,21 +21,26 @@ SPDX identifier: `EUPL-1.2`
 - Rectangular, Elliptical, Lasso, and Magic Wand selections
 - Selection Add, Subtract, Intersect operations
 - Layer masks with Reveal/Hide painting modes
-- Non-destructive adjustments: Brightness, Contrast, Saturation, Exposure, Hue, Levels, Curves, B&W, Invert
+- Non-destructive adjustments: Brightness, Contrast, Saturation, Hue, Exposure, Vibrance, Levels, Curves, Color Balance, Photo Filter, Channel Mixer, B&W, Invert
+- Filters: Gaussian Blur, Unsharp Mask, Clarity, Reduce Noise, Twirl, Pixelate
+- Remove Background by color, for plain backgrounds (starts from the image corners; not AI)
+- Layer styles: strokes, shadows, glows, overlays, bevel; round corners
 - 16 blend modes per layer
 - Clip/Copy/Paste workflow
 - Transform controls (move, resize, rotate)
 - Crop tool with aspect ratio presets
-- Undo/Redo with per-layer canvas history
+- Undo/Redo with named steps (40 steps, 256 MB)
 - Export PNG, JPEG (quality), WebP (quality)
 - Save/Open native `.reevimg` project format
+- Import and export layered PSD (pixels, masks, opacity, blend modes; text and styles become pixels)
 - Project recovery via IndexedDB
 - Responsive desktop and mobile layouts
 - Touch-friendly mobile editor
 - Keyboard shortcuts
 - Real layer thumbnails
-- Pixel grid at high zoom (2000%+)
-- Web Workers for heavy selection operations (Magic Wand, Feather, Expand, Contract)
+- Pixel grid at high zoom (800%+)
+- Web Worker for filters and selection operations
+- Works offline after the first visit (production build)
 
 ## Tech Stack
 
@@ -43,11 +48,12 @@ SPDX identifier: `EUPL-1.2`
 |-------|-----------|
 | Frontend | Svelte 5 + TypeScript + Vite |
 | Rendering | Canvas2D (inline), WebGL2 architecture (future) |
-| Workers | Web Workers for selection processing |
+| Workers | Web Worker for filters and selections |
 | Persistence | IndexedDB (recovery), localStorage (UI state) |
 | Icons | Lucide Svelte |
 | Build | Vite + Svelte plugin |
-| Testing | svelte-check (typecheck) |
+| PSD | ag-psd, loaded on first use |
+| Testing | Vitest (unit), svelte-check (typecheck) |
 
 ## Quick Start
 
@@ -60,7 +66,8 @@ pnpm dev              # → http://localhost:5173
 
 ```bash
 pnpm build            # → dist/
-pnpm check            # → typecheck (0 errors)
+pnpm check            # → typecheck
+pnpm test             # → unit tests
 ```
 
 ## Project Structure
@@ -98,19 +105,18 @@ Each raster layer owns an independent `HTMLCanvasElement` stored in `editor.laye
 ### Rendering Pipeline
 
 ```
-CanvasWorkspace.renderCanvas()
+drawLayers() in src/lib/rendering/composite.ts
   ├── Background (solid color or checkerboard for transparent)
   ├── For each visible layer (bottom → top):
-  │   ├── Apply CSS filter adjustments (brightness, contrast, hue, levels, etc.)
-  │   ├── Draw layer's own canvas pixels
-  │   ├── Apply layer mask (destination-in compositing)
+  │   ├── Apply adjustments to the layer's pixels (src/lib/pixels.ts, cached)
+  │   ├── Round corners, layer mask, fill and layer styles
   │   └── Apply blend mode (globalCompositeOperation)
-  └── Pixel grid overlay (at 2000%+ zoom)
+  └── Pixel grid overlay (at 800%+ zoom)
 ```
 
 ### History System
 
-Each `pushHistory()` call snapshots all layer canvases as PNG data URLs. Undo/Redo restores layer metadata and pixel data. History budget: 256 MB.
+A step keeps references to the layer canvases. A canvas is copied only when it is about to be edited, so unchanged layers cost nothing. Limits: 40 steps and 256 MB.
 
 ### Project Format (`.reevimg`)
 
@@ -128,7 +134,7 @@ JSON-based format containing:
 | WebGL2 | Architecture only | Basic texture compositing — not connected to app rendering |
 | WebGPU | Placeholder | Architecture detection — no implementation |
 
-The application renders directly via Canvas2D API in `CanvasWorkspace.svelte`. The renderer abstraction layer (`Canvas2DRenderer`, `WebGLRenderer`, `WebGPURenderer`) exists as infrastructure for future GPU acceleration but is not currently used by the rendering pipeline.
+The application renders with the Canvas2D API in `src/lib/rendering/composite.ts`; the screen, export and thumbnails share that code. The renderer abstraction layer (`Canvas2DRenderer`, `WebGLRenderer`, `WebGPURenderer`) exists as infrastructure for future GPU acceleration but is not currently used by the rendering pipeline.
 
 ## Tools
 
@@ -142,7 +148,7 @@ The application renders directly via Canvas2D API in `CanvasWorkspace.svelte`. T
 | Eyedropper | I | Pick foreground color |
 | Brush | B | Paint with foreground color |
 | Eraser | E | Erase layer pixels |
-| Clone Stamp | S | Clone from source point |
+| Clone Stamp | S | `Alt`+click sets the source, then paint |
 | Text | T | Add text to layer |
 | Shape | U | Draw rectangle, ellipse, or line |
 | Hand | H | Pan canvas |
@@ -157,16 +163,21 @@ The application renders directly via Canvas2D API in `CanvasWorkspace.svelte`. T
 | `Ctrl/Cmd + C` | Copy |
 | `Ctrl/Cmd + X` | Cut |
 | `Ctrl/Cmd + V` | Paste |
+| `Ctrl/Cmd + A` / `D` | Select all / deselect |
+| `Delete` | Clear the selected pixels |
+| `Enter` / `Esc` | Apply / cancel crop |
+| Arrows | Nudge layer (`Shift`: 10 px) |
 | `Ctrl/Cmd + O` | Open Image |
 | `Ctrl/Cmd + S` | Save Project |
 | `Ctrl/Cmd + E` | Export |
 | `Ctrl/Cmd + N` | New Project |
+| `Ctrl/Cmd + K` | Search functions |
 | `Ctrl/Cmd + 0` | Fit to Screen |
 | `Ctrl/Cmd + 1` | Zoom 100% |
 | `Ctrl/Cmd + =` | Zoom In |
 | `Ctrl/Cmd + -` | Zoom Out |
 | `[` / `]` | Brush size decrease / increase |
-| `Space` | Temporary Hand tool |
+| Hold `Space` | Temporary Hand tool |
 
 ## Export Formats
 

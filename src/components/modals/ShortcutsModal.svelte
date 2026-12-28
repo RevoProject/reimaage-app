@@ -1,6 +1,6 @@
 <script lang="ts">
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
   const shortcuts = [
     { category: 'File', items: [
@@ -13,24 +13,37 @@
       { keys: 'Ctrl/Cmd + Z', action: 'Undo' },
       { keys: 'Ctrl/Cmd + Shift + Z', action: 'Redo' },
       { keys: 'Ctrl/Cmd + Y', action: 'Redo (alt)' },
+      { keys: 'Ctrl/Cmd + X / C / V', action: 'Cut / Copy / Paste' },
+      { keys: 'Ctrl/Cmd + A', action: 'Select All' },
+      { keys: 'Ctrl/Cmd + D', action: 'Deselect' },
+      { keys: 'Delete', action: 'Delete Selected Pixels' },
+      { keys: 'Arrows', action: 'Move Layer by 1 px (Shift: 10 px)' },
     ]},
     { category: 'View', items: [
+      { keys: 'Ctrl/Cmd + K', action: 'Search Functions' },
       { keys: 'Ctrl/Cmd + 0', action: 'Fit to Screen' },
       { keys: 'Ctrl/Cmd + 1', action: 'Zoom 100%' },
       { keys: 'Ctrl/Cmd + =', action: 'Zoom In' },
       { keys: 'Ctrl/Cmd + -', action: 'Zoom Out' },
+      { keys: 'Ctrl/Cmd + Wheel', action: 'Zoom at the Pointer' },
     ]},
     { category: 'Tools', items: [
       { keys: 'V', action: 'Move' },
       { keys: 'M', action: 'Marquee' },
+      { keys: 'L', action: 'Lasso' },
+      { keys: 'W', action: 'Magic Wand' },
       { keys: 'C', action: 'Crop' },
+      { keys: 'I', action: 'Eyedropper' },
       { keys: 'B', action: 'Brush' },
       { keys: 'E', action: 'Eraser' },
+      { keys: 'S', action: 'Clone Stamp (Alt+Click: source)' },
       { keys: 'T', action: 'Text' },
       { keys: 'U', action: 'Shape' },
       { keys: 'H', action: 'Hand' },
       { keys: 'Z', action: 'Zoom' },
       { keys: 'Space', action: 'Hand (hold)' },
+      { keys: '[ / ]', action: 'Smaller / Larger Brush' },
+      { keys: 'Enter / Esc', action: 'Apply / Cancel Crop' },
     ]},
   ];
 

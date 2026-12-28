@@ -6,26 +6,8 @@
   import QuickActions from '../panels/QuickActions.svelte';
   import BrushPanel from '../panels/BrushPanel.svelte';
   import CanvasWorkspace from '../editor/CanvasWorkspace.svelte';
-  import NewProjectModal from '../modals/NewProjectModal.svelte';
-  import ImageSizeModal from '../modals/ImageSizeModal.svelte';
-  import ExportModal from '../modals/ExportModal.svelte';
-  import ShortcutsModal from '../modals/ShortcutsModal.svelte';
-  import AboutModal from '../modals/AboutModal.svelte';
-  import BlendingOptionsModal from '../modals/BlendingOptionsModal.svelte';
-  import BrightnessContrastModal from '../modals/BrightnessContrastModal.svelte';
-  import HueSaturationModal from '../modals/HueSaturationModal.svelte';
-  import GaussianBlurModal from '../modals/GaussianBlurModal.svelte';
-  import CanvasSizeModal from '../modals/CanvasSizeModal.svelte';
-  import NotificationsPanel from '../modals/NotificationsPanel.svelte';
-  import ConfirmModal from '../modals/ConfirmModal.svelte';
-  import AlertModal from '../modals/AlertModal.svelte';
-  import InputModal from '../modals/InputModal.svelte';
-  import PsdExportModal from '../modals/PsdExportModal.svelte';
-  import LevelsModal from '../modals/LevelsModal.svelte';
-  import CurvesModal from '../modals/CurvesModal.svelte';
-  import RecoveryModal from '../modals/RecoveryModal.svelte';
+  import Modals from '../modals/Modals.svelte';
   import { ui } from '../../stores/ui.svelte';
-  import { modals } from '../../stores/modals.svelte';
 </script>
 
 <div class="desktop-editor">
@@ -48,24 +30,7 @@
   <BottomAssetBar />
 </div>
 
-<NewProjectModal />
-<ImageSizeModal />
-<ExportModal />
-<ShortcutsModal />
-<AboutModal />
-<BlendingOptionsModal />
-<CanvasSizeModal />
-<BrightnessContrastModal />
-<HueSaturationModal />
-<GaussianBlurModal />
-<NotificationsPanel />
-<ConfirmModal />
-<AlertModal />
-<InputModal />
-<PsdExportModal />
-<LevelsModal />
-<CurvesModal />
-<RecoveryModal recoveryData={modals.recoveryData} />
+<Modals />
 
 <style>
   .desktop-editor { display: flex; flex-direction: column; height: 100%; width: 100%; }

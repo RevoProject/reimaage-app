@@ -2,29 +2,19 @@
   import { ui } from '../../stores/ui.svelte';
   import { modals } from '../../stores/modals.svelte';
   import { editor } from '../../stores/editor.svelte';
+  import { runAction } from '../../services/actions';
   import { quickActions } from '../../data/quickActions';
   import {
     Crop, Maximize2, RotateCw, BarChart3, TrendingUp,
     Scissors, Sun, Triangle, Volume2, X
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
 
   const iconMap: Record<string, any> = {
     Crop, Maximize2, RotateCw, BarChart3, TrendingUp,
     Scissors, Sun, Triangle, Volume2,
   };
 
-  function handleAction(id: string) {
-    ui.selectQuickAction(id);
-    switch (id) {
-      case 'crop': editor.setActiveTool('crop'); break;
-      case 'flip-h': editor.flipCanvas(true); break;
-      case 'flip-v': editor.flipCanvas(false); break;
-      case 'resize': modals.imageSizeOpen = true; break;
-      case 'rotate': editor.rotateCanvas(90); break;
-      case 'remove-bg': break;
-      default: break;
-    }
-  }
+  const isActive = (action: string) => action === `tool:${editor.activeTool}` || action === modals.effect;
 </script>
 
 {#if ui.quickActionsOpen}
@@ -37,11 +27,10 @@
     </div>
     <div class="actions-grid">
       {#each quickActions as action}
-        {@const Icon = iconMap[action.icon]}
+        {const Icon = $derived(iconMap[action.icon])}
         <button
-          class="action-card"
-          class:active={ui.activeQuickAction === action.id}
-          onclick={() => handleAction(action.id)}
+          class={['action-card', { active: isActive(action.action) }]}
+          onclick={() => runAction(action.action)}
           title={action.label}
         >
           <div class="action-icon">

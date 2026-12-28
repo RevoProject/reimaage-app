@@ -1,6 +1,6 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
-  import { History } from 'lucide-svelte';
+  import { History } from '@lucide/svelte';
 </script>
 
 <div class="history-panel">
@@ -10,17 +10,17 @@
     <span class="hist-count">{editor.historyIndex}/{editor.historyTotal}</span>
   </div>
   <div class="history-list">
-    {#each editor.historyLabels as label, i}
-      <button
-        class="history-entry"
-        class:current={i === editor.historyIndex}
-        onclick={() => editor.jumpToHistory(i)}
-      >
-        <span class="hist-label">{label}</span>
-      </button>
-    {/each}
     {#if editor.historyLabels.length === 0}
       <div class="history-empty">No history yet</div>
+    {:else}
+      {#each ['Original', ...editor.historyLabels] as label, i}
+        <button
+          class={['history-entry', { current: i === editor.historyIndex, undone: i > editor.historyIndex }]}
+          onclick={() => editor.jumpToHistory(i)}
+        >
+          <span class="hist-label">{label}</span>
+        </button>
+      {/each}
     {/if}
   </div>
 </div>
@@ -35,5 +35,6 @@
   .history-entry { display: block; width: 100%; text-align: left; padding: 4px 10px; font-size: 11px; color: var(--text-secondary); border-left: 2px solid transparent; border-right: none; border-top: none; border-bottom: none; background: none; cursor: pointer; }
   .history-entry:hover { background: var(--bg-elevated); color: var(--text-primary); }
   .history-entry.current { background: var(--accent-dim); border-left-color: var(--accent); color: var(--accent); }
+  .history-entry.undone { opacity: 0.5; }
   .history-empty { padding: 12px 10px; font-size: 11px; color: var(--text-muted); text-align: center; }
 </style>

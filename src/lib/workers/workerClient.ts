@@ -25,6 +25,9 @@ function getWorker(): Worker {
     };
     worker.onerror = (e) => {
       console.error('[ReImaage Worker]', e.message);
+      for (const job of pendingJobs.values()) job.reject(new Error(e.message || 'Worker failed'));
+      pendingJobs.clear();
+      worker = null;
     };
   }
   return worker;

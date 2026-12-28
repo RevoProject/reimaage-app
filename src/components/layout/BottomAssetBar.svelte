@@ -1,38 +1,44 @@
 <script lang="ts">
   import { ui } from '../../stores/ui.svelte';
-  import { openImageFile } from '../../services/fileService';
+  import { editor } from '../../stores/editor.svelte';
+  import { IMAGE_TYPES, pickFile, readImage } from '../../services/fileService';
+  import type { Asset } from '../../types/editor';
   import AssetThumbnail from '../editor/AssetThumbnail.svelte';
-  import { Plus, X } from 'lucide-svelte';
+  import { Plus, X } from '@lucide/svelte';
 
-  let assets = $state<Array<{ id: string; name: string; thumbnail: string; width: number; height: number }>>([]);
+  let assets = $state.raw<Asset[]>([]);
+  const visibleAssets = $derived(ui.activeAssetTab === 'Favorites' ? assets.filter(a => a.favorite) : assets);
 
   async function addImage() {
-    const img = await openImageFile();
-    if (img) {
-      assets = [...assets, {
-        id: `asset-${Date.now()}`,
-        name: img.name,
-        thumbnail: img.canvas.toDataURL('image/png'),
-        width: img.width,
-        height: img.height,
-      }];
+    const file = await pickFile(IMAGE_TYPES);
+    if (!file) return;
+    try {
+      const img = await readImage(file);
+      assets = [...assets, { id: `asset-${Date.now()}`, ...img, favorite: ui.activeAssetTab === 'Favorites' }];
+    } catch (err) {
+      console.error(err);
+      ui.notify(`Could not read "${file.name}".`, 'error');
     }
+  }
+
+  function toggleFavorite(id: string) {
+    assets = assets.map(a => (a.id === id ? { ...a, favorite: !a.favorite } : a));
   }
 </script>
 
 {#if ui.bottomBarOpen}
   <div class="bottom-bar">
     <div class="bottom-tabs">
-      <button class="tab-btn" class:active={ui.activeAssetTab === 'Project'} onclick={() => { ui.activeAssetTab = 'Project'; }}>Project</button>
-      <button class="tab-btn" class:active={ui.activeAssetTab === 'Favorites'} onclick={() => { ui.activeAssetTab = 'Favorites'; }}>Favorites</button>
+      <button class={['tab-btn', { active: ui.activeAssetTab === 'Project' }]} onclick={() => { ui.activeAssetTab = 'Project'; }}>Project</button>
+      <button class={['tab-btn', { active: ui.activeAssetTab === 'Favorites' }]} onclick={() => { ui.activeAssetTab = 'Favorites'; }}>Favorites</button>
       <button class="close-btn" onclick={() => ui.toggleBottomBar()} title="Close Bottom Bar">
         <X size={14} />
       </button>
     </div>
 
     <div class="assets-strip">
-      {#each assets as asset (asset.id)}
-        <AssetThumbnail {asset} />
+      {#each visibleAssets as asset (asset.id)}
+        <AssetThumbnail {asset} onadd={() => editor.addImageLayer(asset.canvas, asset.name)} onfavorite={() => toggleFavorite(asset.id)} />
       {/each}
       <button class="add-asset" onclick={addImage}>
         <Plus size={24} />

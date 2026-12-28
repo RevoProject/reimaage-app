@@ -2,6 +2,32 @@
 
 All notable changes to ReImaage will be documented in this file.
 
+## [0.2.0] - 2026-12-28
+
+### Fixed
+- Opened and dropped images are visible; Import as Layer adds a layer instead of replacing the project
+- Adjustment dialogs no longer freeze the tab; Cancel restores the image, OK is one undo step
+- Every stroke, text and shape can be undone; shapes no longer erase the layer
+- Tools hit the pixel under the cursor at any zoom and pan; Fit to Screen fits
+- Rotate, Flip, Image Size and Canvas Size (with anchor) change the layers
+- Masks, elliptical selection, Magic Wand edges, soft brush color, layer lock and `Delete`
+- Transparent export without the checkerboard
+- Warning before unsaved changes are lost
+
+### Added
+- Function search in the top bar (`Ctrl+K`)
+- Vibrance, Color Balance, Photo Filter, Channel Mixer, Unsharp Mask, Clarity, Reduce Noise, Twirl, Pixelate, Remove Background
+- Layer styles, round corners, fill, merge, flatten, align, auto-select, transform box
+- Channels, paths, favorites, asset thumbnails, brush flow and square tips
+- PSD import and export
+- Pinch zoom; the mobile menu now has the same functions as the desktop one
+- Offline use, bundled Inter font (no Google Fonts request)
+- Unit tests
+
+### Changed
+- Levels, Curves and other adjustments work on pixel values instead of approximating with CSS filters
+- `lucide-svelte` replaced with `@lucide/svelte`; dependencies updated (`pnpm audit`: 0)
+
 ## [0.1.0] - 2026-09-01
 
 ### Core Editor
