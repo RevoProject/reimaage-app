@@ -26,15 +26,16 @@ SPDX identifier: `EUPL-1.2`
 - Non-destructive adjustments: Brightness, Contrast, Saturation, Hue, Exposure, Vibrance, Levels, Curves, Color Balance, Photo Filter, Channel Mixer, B&W, Invert
 - Filters: Gaussian Blur, Unsharp Mask, Clarity, Reduce Noise, Twirl, Pixelate, Sepia, Vintage
 - Remove Background by color, for plain backgrounds (starts from the image corners; not AI)
-- Layer styles: strokes, shadows, glows, color overlay; round corners
-- 16 blend modes per layer
+- Layer styles as in Photoshop: Bevel & Emboss, Stroke, Inner and Drop Shadow, Inner and Outer Glow, Satin, Color and Gradient Overlay; round corners
+- All 27 Photoshop blend modes, and Pass Through for groups
 - Cut, Copy and Paste, also of pictures from and to other programs
 - Transform controls (move, resize, rotate)
 - Crop tool with aspect ratio presets
 - Undo/Redo with named steps (40 steps, 256 MB)
-- Export PNG, JPEG (quality), WebP (quality)
-- Save/Open native `.reevimg` project format
-- Import and export layered PSD: groups, adjustment layers, clipping, masks, opacity, blend modes; styles are imported. Text becomes pixels. Anything else that cannot be imported is listed after opening
+- Open and import PNG, JPEG, WebP, GIF, AVIF, BMP, ICO, SVG, HEIC, TIFF, PDF, Illustrator (`.ai`) and CorelDRAW (`.cdr`); see [Formats](#formats)
+- Export PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, PDF, SVG and PSD
+- Projects are saved as `.psd`; New Project and Save As can choose the native `.reevimg`
+- Import and export layered PSD: groups, adjustment layers, clipping, masks, opacity, blend modes, styles and editable text. What cannot be imported is listed after opening
 - Project recovery via IndexedDB
 - Responsive desktop and mobile layouts
 - Touch-friendly mobile editor
@@ -54,7 +55,7 @@ SPDX identifier: `EUPL-1.2`
 | Persistence | IndexedDB (recovery, added images and fonts), localStorage (UI state) |
 | Icons | Lucide Svelte |
 | Build | Vite + Svelte plugin |
-| PSD | ag-psd, loaded on first use |
+| File formats | ag-psd, pdf.js, libheif, libcdr (WebAssembly), UTIF, gifenc; each loaded on first use |
 | Testing | Vitest (unit), Playwright (Chromium and Firefox), svelte-check (typecheck), GitHub Actions |
 
 ## Quick Start
@@ -196,10 +197,26 @@ Color adjustments of pictures above 2 megapixels use WebGL2 on screen (`src/lib/
 
 (*) Browsers keep these keys for themselves in a normal tab. They work when ReImaage is installed as an app.
 
-## Export Formats
+## Formats
+
+All files are read on your computer. Vector files are drawn as pixels when opened, and each page of a file with several pages becomes a layer.
+
+| Opened format | Notes |
+|---------------|-------|
+| PSD, PSB | Colors are shown as RGB. Smart objects come in as pictures. Not supported: Knockout, Blend If, Color Lookup layers |
+| AI | Only files saved with "Create PDF Compatible File", which is the default in Illustrator |
+| CDR, CDT, CMX | Read by libcdr. Complicated effects may be missing; when a version is unknown, the preview stored in the file opens. The first use downloads about 30 MB |
+| PDF | Up to 30 pages, no password |
+| HEIC, TIFF, SVG, AVIF, GIF | GIF: only the first frame. AVIF depends on the browser |
+
+### Export
 
 | Format | Quality Control | Transparency |
 |--------|----------------|--------------|
+| PSD | Lossless, with layers | Supported |
+| TIFF, PDF, SVG | Lossless; PDF and SVG contain the picture as pixels | Supported |
+| GIF | 256 colors | Fully transparent pixels only |
+| BMP, ICO | Lossless; ICO has sizes from 16 to 256 | Supported |
 | PNG | Lossless | Supported |
 | JPEG | Quality slider (1-100) | Flattened to white |
 | WebP | Quality slider (1-100) | Supported |
@@ -215,6 +232,7 @@ Color adjustments of pictures above 2 megapixels use WebGL2 on screen (`src/lib/
 ## Third-Party Notice
 
 ReImaage uses **Lucide** icons under the ISC License.
+The readers of file formats and their licenses are listed in [third-party-notices.txt](public/third-party-notices.txt).
 See package.json for the full dependency list.
 
 All AI-assisted features are intentionally excluded from this editor.

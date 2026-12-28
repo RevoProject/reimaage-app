@@ -8,10 +8,9 @@ import type { ToolId } from '../types/editor';
 import { adjustmentItems } from '../data/sampleAssets';
 import { createAdjustmentLayer } from './effectSession';
 import { exportCanvas, exportDocument } from './exportService';
-import { IMAGE_TYPES, pickFile, readImage, type OpenedImage } from './fileService';
+import { FormatError, IMAGE_TYPES, pickFile, readImage, readPages, type OpenedImage } from './fileService';
 import { downloadBlob, safeFilename } from './imageUtils';
 import { deserializeProject, projectToBlob } from './projectSerializer';
-import { importSvgAsRaster } from './svgImporter';
 
 export async function confirmDiscard(): Promise<boolean> {
   return !editor.projectModified ||
@@ -24,6 +23,20 @@ function hasTransparency(canvas: HTMLCanvasElement): boolean {
   return false;
 }
 
+/** Each page becomes a layer; only the first one is visible. */
+function openPages(name: string, pages: OpenedImage[]) {
+  const [first] = pages;
+  const items = pages.map((p, i) => ({ layer: editor.makeLayer(`page-${i}-${Date.now()}`, p.name, { visible: i === 0 }), canvas: p.canvas })).reverse();
+  editor.loadLayers(name.replace(/\.[^.]+$/, ''), first.width, first.height, '#ffffff', items);
+  ui.notify(`Opened ${pages.length} pages as layers. The first one is visible.`, 'info');
+}
+
+/** What to tell when a file cannot be read. */
+function explain(verb: string, file: File, err: unknown) {
+  console.error(err);
+  ui.notify(`Could not ${verb} "${file.name}". ${err instanceof FormatError ? err.message : 'The file is damaged or not supported'}.`, 'error');
+}
+
 function openAsProject(img: OpenedImage) {
   editor.setProject(img.name.replace(/\.[^.]+$/, ''), img.width, img.height, hasTransparency(img.canvas) ? 'transparent' : '#ffffff', img.canvas);
 }
@@ -34,30 +47,29 @@ export async function openFile(file: File): Promise<void> {
   try {
     if (/\.(reevimg|reimage|json)$/.test(name)) {
       const data = deserializeProject(await file.text());
-      if (await confirmDiscard()) await editor.loadProject(data);
-    } else if (name.endsWith('.psd')) {
+      if (await confirmDiscard()) { await editor.loadProject(data); editor.projectFormat = 'reevimg'; }
+    } else if (/\.ps[db]$/.test(name)) {
       const { readPsdLayers } = await import('./psd');
       const psd = await readPsdLayers(file);
       if (!(await confirmDiscard())) return;
-      editor.loadLayers(file.name.replace(/\.[^.]+$/, ''), psd.width, psd.height, 'transparent', psd.items);
+      editor.loadLayers(file.name.replace(/\.[^.]+$/, ''), psd.width, psd.height, psd.background, psd.items);
       if (psd.lost.length > 0) await modals.showAlert(`Some parts of "${file.name}" could not be taken over: ${psd.lost.join(', ')}. Keep the original file if you need them.`);
     } else {
-      const img = name.endsWith('.svg') ? await importSvgAsRaster(file) : await readImage(file);
-      if (await confirmDiscard()) openAsProject(img);
+      const pages = await readPages(file);
+      if (!(await confirmDiscard())) return;
+      if (pages.length === 1) openAsProject(pages[0]); else openPages(file.name, pages);
     }
   } catch (err) {
-    console.error(err);
-    ui.notify(`Could not open "${file.name}". The file is damaged or not supported.`, 'error');
+    explain('open', file, err);
   }
 }
 
 export async function importFileAsLayer(file: File): Promise<void> {
   try {
-    const img = file.name.toLowerCase().endsWith('.svg') ? await importSvgAsRaster(file) : await readImage(file);
+    const img = await readImage(file);
     editor.addImageLayer(img.canvas, img.name);
   } catch (err) {
-    console.error(err);
-    ui.notify(`Could not import "${file.name}". The file is damaged or not supported.`, 'error');
+    explain('import', file, err);
   }
 }
 
@@ -100,15 +112,22 @@ async function pick(accept: string, use: (file: File) => Promise<void>) {
 
 async function saveProject(askName = false) {
   if (askName) {
-    const name = await modals.showInput({ title: 'Save Project As', value: editor.projectName, placeholder: 'Project name' });
+    const name = await modals.showInput({ title: 'Save Project As (.psd or .reevimg)', value: `${editor.projectName}.${editor.projectFormat}`, placeholder: 'Project name' });
     if (name === null) return;
-    editor.projectName = name;
+    const ending = name.match(/\.(psd|reevimg)$/i);
+    if (ending) editor.projectFormat = ending[1].toLowerCase() as 'psd' | 'reevimg';
+    editor.projectName = name.replace(/\.(psd|reevimg)$/i, '').trim() || 'Untitled';
   }
   try {
-    downloadBlob(projectToBlob(editor.getProjectData()), `${safeFilename(editor.projectName)}.reevimg`);
+    const psd = editor.projectFormat === 'psd';
+    const blob = psd ? await (await import('./psd')).exportPsd() : projectToBlob(editor.getProjectData());
+    downloadBlob(blob, `${safeFilename(editor.projectName)}.${editor.projectFormat}`);
     editor.markSaved();
     await clearRecoveryData();
     ui.notify('Project saved.', 'success');
+    if (psd && (editor.paths.length > 0 || editor.layers.some(l => l.cornerRadius > 0))) {
+      ui.notify('PSD files keep no saved paths, and round corners become pixels. Save As with .reevimg keeps both.', 'info');
+    }
   } catch (err) {
     console.error(err);
     ui.notify('The project could not be saved.', 'error');
@@ -159,6 +178,7 @@ async function selectionAmount(title: string, value: string, use: (px: number) =
 function editLayer() {
   const layer = editor.activeLayer;
   if (layer?.type === 'adjustment' && layer.adjustmentKind) return runAction(layer.adjustmentKind);
+  if (layer?.type === 'adjustment') { ui.notify('This adjustment comes from Photoshop and has no settings here.', 'info'); return; }
   if (layer?.text) { editor.setActiveTool('text'); editor.textRequest = layer.id; return; }
   modals.blendingOptionsLayerId = editor.activeLayerId;
   modals.blendingOptionsOpen = true;
@@ -177,11 +197,11 @@ async function newAdjustmentLayer(kind: string) {
 
 const actions: Record<string, () => unknown> = {
   'new-project': () => { modals.newProjectOpen = true; },
-  'open-image': () => pick(`${IMAGE_TYPES},.svg,.psd`, openFile),
-  'open-project': () => pick('.reevimg,.reimage,.json', openFile),
+  'open-image': () => pick(`${IMAGE_TYPES},.psd,.psb`, openFile),
+  'open-project': () => pick('.psd,.psb,.reevimg,.reimage,.json', openFile),
   'import-layer': () => pick(IMAGE_TYPES, importFileAsLayer),
   'import-svg': () => pick('.svg,image/svg+xml', importFileAsLayer),
-  'import-psd': () => pick('.psd', openFile),
+  'import-psd': () => pick('.psd,.psb', openFile),
   'save': () => saveProject(),
   'save-as': () => saveProject(true),
   'export': () => { modals.exportOpen = true; },

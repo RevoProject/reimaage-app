@@ -35,7 +35,7 @@ export const menuDefinitions: MenuCategory[] = [
     { label: 'Open Project...', action: 'open-project', icon: FolderOpen },
     { label: 'Import Image as Layer...', action: 'import-layer', icon: FolderInput },
     { label: 'Import SVG as Layer...', action: 'import-svg', icon: FolderInput },
-    { label: 'Import PSD (Experimental)...', action: 'import-psd', icon: FolderInput },
+    { label: 'Import PSD...', action: 'import-psd', icon: FolderInput },
     separator,
     { label: 'Save Project', action: 'save', icon: Save, shortcut: 'Ctrl+S' },
     { label: 'Save Project As...', action: 'save-as', icon: CopyPlus, shortcut: 'Ctrl+Shift+S' },

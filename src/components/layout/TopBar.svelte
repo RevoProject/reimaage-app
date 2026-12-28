@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { blendModes } from '../../lib/rendering/blend';
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
   import { ui } from '../../stores/ui.svelte';
@@ -125,12 +126,8 @@
     </div>
     <div class="context-right">
       <select class="ctx-select" bind:value={editor.contextBlendMode}>
-        <option>Normal</option><option>Multiply</option><option>Screen</option>
-        <option>Overlay</option><option>Darken</option><option>Lighten</option>
-        <option>Color Dodge</option><option>Color Burn</option><option>Hard Light</option>
-        <option>Soft Light</option><option>Difference</option><option>Exclusion</option>
-        <option>Hue</option><option>Saturation</option><option>Color</option>
-        <option>Luminosity</option>
+        {#if editor.activeLayer?.type === 'group'}<option>Pass Through</option>{/if}
+        {#each blendModes as mode}<option>{mode}</option>{/each}
       </select>
       <div class="ctx-sep"></div>
       <span class="ctx-label">Opacity:</span>

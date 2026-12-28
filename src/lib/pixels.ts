@@ -2,6 +2,7 @@
  * Pixel operations on raw RGBA data. No DOM access, so the same code runs in the
  * page, in the worker and in unit tests.
  */
+import { applyPhotoshop } from './photoshopColor';
 import type { Adjustments } from '../types/editor';
 
 export type FilterName = 'gaussian' | 'unsharp' | 'clarity' | 'noise' | 'twirl' | 'pixelate' | 'remove-background' | 'sepia' | 'vintage';
@@ -70,26 +71,36 @@ export function hexToRgb(hex: string): [number, number, number] {
 
 export function hasAdjustments(adj: Adjustments | undefined): adj is Adjustments {
   if (!adj) return false;
-  return !!(adj.brightness || adj.contrast || adj.saturation || adj.exposure || adj.grayscale || adj.invert || adj.hue ||
+  return !!(adj.exact || adj.brightness || adj.contrast || adj.saturation || adj.exposure || adj.grayscale || adj.invert || adj.hue ||
     adj.lightness || adj.levels || adj.curves || adj.vibrance || adj.bw || adj.channelMixer || adj.photoFilter?.density ||
     adj.colorBalance?.red || adj.colorBalance?.green || adj.colorBalance?.blue);
 }
 
+/** Hue and saturation as a 3x3 matrix by rows; 1 means unchanged. */
+export function colorMatrix(degrees: number, saturation: number): number[] {
+  const hue = (degrees * Math.PI) / 180, cos = Math.cos(hue), sin = Math.sin(hue);
+  // Rotation around the grey axis that keeps luminance (same matrix as CSS hue-rotate).
+  const h = [
+    0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928,
+    0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283,
+    0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072,
+  ];
+  const k = saturation / 100, gray = [0.2126, 0.7152, 0.0722];
+  if (!k) return h;
+  const mixed = [0, 1, 2].map(c => gray[0] * h[c] + gray[1] * h[3 + c] + gray[2] * h[6 + c]);
+  return h.map((v, i) => v * (1 + k) - mixed[i % 3] * k);
+}
+
 /** Applies the non-destructive adjustments in place. */
 export function applyAdjustments(d: Uint8ClampedArray, adj: Adjustments): void {
+  if (adj.exact) { applyPhotoshop(d, adj.exact); return; }
   const lut = (['red', 'green', 'blue'] as const).map(channel => {
     const f = toneFunction(adj, channel);
     return Float32Array.from({ length: 256 }, (_, i) => f(i / 255) * 255);
   });
 
-  const hue = ((adj.hue ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(hue), sin = Math.sin(hue);
-  // Rotation around the grey axis that keeps luminance (same matrix as CSS hue-rotate).
-  const hm = [
-    0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928,
-    0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283,
-    0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072,
-  ];
+  const hue = adj.hue ?? 0;
+  const hm = colorMatrix(hue, 0);
   const sat = 1 + (adj.saturation ?? 0) / 100;
   const light = (adj.lightness ?? 0) / 100;
   const vib = (adj.vibrance ?? 0) / 100;

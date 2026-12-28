@@ -14,6 +14,7 @@
   let lockAspect = $state(true);
   let aspectRatio = $state(1280 / 720);
   let dpi = $state(72);
+  let fileFormat = $state<'psd' | 'reevimg'>('psd');
   let activeCategory = $state('Screen');
   let units = $state<'px' | 'in' | 'mm'>('px');
 
@@ -121,6 +122,7 @@
   async function apply() {
     if (!isValidSize(width, height) || !(await confirmDiscard())) return;
     editor.setProject(name.trim() || 'Untitled', width, height, color);
+    editor.projectFormat = fileFormat;
     modals.newProjectOpen = false;
   }
 
@@ -182,6 +184,13 @@
           <div class="field">
             <label for="np-name">Name</label>
             <input id="np-name" type="text" bind:value={name} />
+          </div>
+          <div class="field">
+            <label for="np-format">File format</label>
+            <select id="np-format" class="sm-select" bind:value={fileFormat}>
+              <option value="psd">Photoshop (.psd)</option>
+              <option value="reevimg">ReImaage (.reevimg)</option>
+            </select>
           </div>
           <div class="field-row">
             <div class="field">

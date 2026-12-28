@@ -1,5 +1,6 @@
 // @ts-nocheck: the scenarios reach into the page freely
 /** Editable text, groups, adjustment layers, clipping, retouching and the shortcuts known from Photoshop. */
+import { readImage } from '../src/services/fileService';
 import { editor } from '../src/stores/editor.svelte';
 import { modals } from '../src/stores/modals.svelte';
 import { ui } from '../src/stores/ui.svelte';
@@ -56,6 +57,7 @@ const writeText = async (text, x = 200, y = 200) => {
   await type(text);
 };
 const reopen = async () => {
+  editor.projectFormat = 'reevimg';
   await runAction('save');
   await wait(400);
   const file = new File([await saves.at(-1).blob], saves.at(-1).name);
@@ -64,6 +66,28 @@ const reopen = async () => {
   await wait(300);
 };
 const row = (name) => $$('.layer-item').find((r) => r.querySelector('.layer-name')?.textContent === name);
+
+/** Mean difference of two pictures, 0..255. */
+function difference(a: HTMLCanvasElement, b: HTMLCanvasElement): number {
+  const [p, q] = [a, b].map((c) => {
+    const flat = mk(a.width, a.height),
+      x = flat.getContext('2d');
+    x.fillStyle = '#ffffff';
+    x.fillRect(0, 0, flat.width, flat.height);
+    x.drawImage(c, 0, 0);
+    return x.getImageData(0, 0, flat.width, flat.height).data;
+  });
+  return p.reduce((sum, v, i) => sum + Math.abs(v - q[i]), 0) / p.length;
+}
+async function picture(url: string) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const c = mk(image.width, image.height);
+  c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  c.getContext('2d').drawImage(image, 0, 0);
+  return c;
+}
 
 scenario('text stays editable', async () => {
   await writeText('Hello');
@@ -607,13 +631,13 @@ scenario('psd keeps groups, adjustments, clipping and masks', async () => {
   await wait(500);
   eq(
     editor.layers.map((l) => l.type),
-    ['image', 'image', 'adjustment', 'adjustment', 'image', 'group'],
+    ['image', 'adjustment', 'adjustment', 'image', 'group'],
     'layers',
   );
   eq(editor.layers.at(-1).opacity, 60, 'group opacity');
   eq(
-    editor.layers.slice(2, 4).map((l) => l.adjustmentKind),
-    ['brightness', 'levels'],
+    editor.layers.slice(1, 3).map((l) => l.adjustmentKind),
+    ['exposure', 'levels'],
     'kinds',
   );
   points.forEach((p, i) => eq(px(...p), seen[i], 'px ' + p, 3));
@@ -630,28 +654,168 @@ scenario('psd import tells what is missing', async () => {
         canvas: mk(40, 40),
         left: 0,
         top: 0,
+        knockout: true,
         effects: {
-          bevel: { enabled: true },
           stroke: [
-            { enabled: true, size: { units: 'Pixels', value: 3 }, color: { r: 0, g: 255, b: 0 }, position: 'inside', fillType: 'color' },
+            { enabled: true, size: { units: 'Pixels', value: 3 }, color: { r: 0, g: 255, b: 0 }, position: 'inside', fillType: 'color', opacity: 1 },
           ],
         },
       },
-      { name: 'Poster', adjustment: { type: 'posterize', levels: 4 } },
+      { name: 'Poster', adjustment: { type: 'posterize', levels: 2 } },
     ],
   });
   const opening = openFile(new File([psd], 'x.psd'));
   await wait(600);
   const text = $('[role=dialog]')?.textContent ?? '';
-  ok(/posterize/.test(text) && /bevel/.test(text), 'message: ' + text);
+  ok(/knockout/.test(text), 'message: ' + text);
   btn('OK')?.click();
   await opening;
   eq(
-    editor.layers.map((l) => l.name),
-    ['Picture'],
+    editor.layers.map((l) => `${l.name} ${l.type}`),
+    ['Picture image', 'Poster adjustment'],
     'layers',
   );
   eq(px(1, 20), GREEN, 'stroke imported');
+});
+
+scenario('psd is the default project format', async () => {
+  await img();
+  editor.setAdjustments('background', { brightness: -50 });
+  await wait(100);
+  eq(px(300, 150), [128, 0, 0, 255], 'darker', 2);
+  editor.setText(null, { content: 'Hello', style: { ...editor.toolOptions.text, color: '#0000ff', fontSize: 60, fontFamily: 'Inter' }, width: 0 }, new DOMMatrix([1, 0, 0, 1, 20, 20]));
+  editor.setLayerStyles(editor.activeLayerId, { stroke: { enabled: true, size: 4, color: '#00ff00', position: 'outside' } });
+  await wait(150);
+  const before = editor.mainCanvas.toDataURL();
+  await runAction('save');
+  await wait(700);
+  eq(saves.at(-1).name, 't.psd', 'name');
+  eq(editor.projectModified, false, 'saved');
+  await openFile(new File([await saves.at(-1).blob], 't.psd'));
+  await wait(500);
+  eq([editor.canvas.background, editor.layers.length], ['#ffffff', 3], 'no extra layers');
+  const text = editor.layers.at(-1);
+  eq([text.text?.content, text.text?.style.fontSize, text.text?.style.fontFamily, text.styles?.stroke?.size], ['Hello', 60, 'Inter', 4], 'text and style stay editable');
+  ok(before.length > 100 && difference(await picture(before), editor.mainCanvas) < 1, 'same look');
+  // Drawn again from its text it must stay where it was.
+  const old = editor.contentRect(text.id);
+  editor.selectLayer(text.id);
+  editor.setText(text.id, { ...text.text, content: 'Hello' }, new DOMMatrix(text.text.matrix).translateSelf(0, 0).preMultiplySelf?.(new DOMMatrix([1, 0, 0, 1, text.x, text.y])) ?? new DOMMatrix([1, 0, 0, 1, text.x, text.y]).multiply(new DOMMatrix(text.text.matrix)));
+  await wait(100);
+  const now = editor.contentRect(text.id);
+  eq([now.x, now.y, now.width], [old.x, old.y, old.width], 'text position', 2);
+});
+
+scenario('photoshop blend modes', async () => {
+  await img(400, 200);
+  const id = await addPicture(400, 200);
+  const c = mk(400, 200),
+    x = c.getContext('2d');
+  x.fillStyle = 'rgb(100, 150, 200)';
+  x.fillRect(0, 0, 400, 200);
+  editor.setLayerCanvas(id, c);
+  editor.setLayerCanvas(
+    'background',
+    (() => {
+      const b = mk(400, 200),
+        y = b.getContext('2d');
+      y.fillStyle = 'rgb(180, 90, 60)';
+      y.fillRect(0, 0, 400, 200);
+      return b;
+    })(),
+  );
+  const expected = {
+    'Linear Dodge': [255, 240, 255],
+    'Linear Burn': [25, 0, 5],
+    Subtract: [80, 0, 0],
+    Divide: [255, 153, 77],
+    'Linear Light': [125, 135, 205],
+    'Pin Light': [180, 90, 145],
+    'Hard Mix': [255, 0, 255],
+    'Darker Color': [180, 90, 60],
+    'Lighter Color': [100, 150, 200],
+    'Vivid Light': [159, 109, 139],
+  };
+  for (const [mode, color] of Object.entries(expected)) {
+    editor.contextBlendMode = mode;
+    await wait(60);
+    eq(px(200, 100).slice(0, 3), color, mode, 2);
+  }
+});
+
+scenario('new layer styles', async () => {
+  await img(400, 200);
+  const id = await addPicture(100, 100);
+  await runAction('layer-styles');
+  await wait(100);
+  const boxes = $$('.style-nav-item');
+  eq(boxes.length, 9, 'all styles');
+  const steps = editor.historyTotal;
+  boxes.find((b) => /Gradient Overlay/.test(b.textContent)).querySelector('input').click();
+  await wait(150);
+  eq(px(200, 145)[0], 0, 'dark below', 20);
+  eq(px(200, 55)[0], 255, 'light above', 20);
+  btn('Cancel').click();
+  await wait(100);
+  eq([editor.historyTotal, !!editor.layers.at(-1).styles?.gradientOverlay], [steps, false], 'cancel takes it back');
+  editor.setLayerStyles(id, {
+    bevel: {
+      enabled: true, style: 'inner', direction: 'up', depth: 300, size: 10, soften: 0, angle: 90, altitude: 30,
+      highlightColor: '#ffffff', highlightOpacity: 100, shadowColor: '#000000', shadowOpacity: 100,
+    },
+  });
+  await wait(150);
+  const mid = px(180, 100),
+    sum = (p) => p[0] + p[1] + p[2];
+  ok(sum(px(180, 51)) > sum(mid) + 60, 'light edge ' + px(180, 51));
+  ok(sum(px(180, 148)) < sum(px(180, 120)) - 60, 'dark edge ' + px(180, 148));
+  editor.setLayerStyles(id, { satin: { enabled: true, angle: 0, distance: 30, size: 0, invert: false, color: '#00ff00', opacity: 100, blendMode: 'Normal' } });
+  await wait(100);
+  eq(px(155, 100), GREEN, 'satin');
+});
+
+scenario('export formats', async () => {
+  const { exportCanvas } = await import('/src/services/exportService.ts');
+  const c = mk(60, 40);
+  for (const format of ['gif', 'bmp', 'tiff', 'ico', 'pdf', 'svg'] as const) {
+    await exportCanvas(c, { filename: 'x', format, width: 60, height: 40, quality: 90, maintainAspect: true });
+    await wait(50);
+    const saved = saves.at(-1);
+    const back = await readImage(new File([await saved.blob], saved.name));
+    if (format === 'ico') {
+      ok(back.width >= 16, 'ico size');
+      continue;
+    }
+    // PDF pages come back larger.
+    const small = mk(60, 40);
+    small.getContext('2d').drawImage(back.canvas, 0, 0, 60, 40);
+    if (format !== 'pdf') eq([back.width, back.height], [60, 40], format + ' size');
+    ok(difference(c, small) < 6, `${format} looks different: ${difference(c, small)}`);
+  }
+  const clear = mk(20, 20);
+  clear.getContext('2d').clearRect(0, 0, 10, 20);
+  for (const format of ['gif', 'bmp', 'tiff', 'pdf'] as const) {
+    await exportCanvas(clear, { filename: 'x', format, width: 20, height: 20, quality: 90, maintainAspect: true });
+    await wait(50);
+    const back = (await readImage(new File([await saves.at(-1).blob], 'x'))).canvas;
+    eq(back.getContext('2d').getImageData(Math.floor(back.width / 5), Math.floor(back.height / 2), 1, 1).data[3], 0, format + ' transparency');
+  }
+});
+
+scenario('coreldraw file', async () => {
+  const file = await (await fetch('/e2e/files/lines.cdr')).blob();
+  await openFile(new File([file], 'lines.cdr'));
+  eq([editor.canvas.width, editor.canvas.height], [1414, 2000], 'size', 2);
+  await wait(100);
+  eq(px(700, 335), [0, 0, 255, 255], 'blue bar', 30);
+  eq(px(700, 610), [255, 0, 0, 255], 'red bar', 40);
+});
+
+scenario('unreadable formats explain themselves', async () => {
+  await openFile(new File(['%!PS-Adobe-3.0 EPSF'], 'old.ai'));
+  ok(/PDF Compatible/.test(ui.toasts.at(-1)?.message), 'ai: ' + ui.toasts.at(-1)?.message);
+  await openFile(new File(['nothing'], 'a.cdr'));
+  ok(/CorelDRAW/.test(ui.toasts.at(-1)?.message), 'cdr: ' + ui.toasts.at(-1)?.message);
 });
 
 scenario('graphics card gives the same colours', async () => {

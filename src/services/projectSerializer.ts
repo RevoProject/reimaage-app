@@ -1,3 +1,5 @@
+import type { AdjustmentLayer } from 'ag-psd';
+import { applyPhotoshop } from '../lib/photoshopColor';
 import type { ProjectData, TextData } from '../types/editor';
 
 /** A project must never make the browser fetch something from the network. */
@@ -14,6 +16,13 @@ function isValidText(text: unknown): text is TextData {
     Array.isArray(t.matrix) && t.matrix.length === 6 && t.matrix.every(n => isNumber(n, -1e6, 1e6)) &&
     typeof s.fontFamily === 'string' && s.fontFamily.length <= 200 && !/['"\\;:{}()<>\n]/.test(s.fontFamily) &&
     (s.align === undefined || ['left', 'center', 'right'].includes(s.align)) && isNumber(s.fontSize, 1, 5000) && /^[1-9]00$/.test(s.fontWeight) && isColor(s.color) && isColor(s.strokeColor) && isNumber(s.strokeWidth, 0, 1000);
+}
+
+function isValidAdjustment(a: AdjustmentLayer): boolean {
+  try {
+    applyPhotoshop(new Uint8ClampedArray([200, 100, 50, 255]), a);
+    return true;
+  } catch { return false; }
 }
 
 export function deserializeProject(json: string): ProjectData {
@@ -33,11 +42,16 @@ export function deserializeProject(json: string): ProjectData {
         typeof layer.opacity !== 'number' || !Number.isFinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 100) {
       throw new Error('Invalid project layer');
     }
+    if (layer.adjustments?.exact && !isValidAdjustment(layer.adjustments.exact)) throw new Error('Invalid project adjustment');
     if (layer.text !== undefined && !isValidText(layer.text)) throw new Error('Invalid project text');
     if (layer.mask?.imageData && !isEmbeddedImage(layer.mask.imageData)) throw new Error('Invalid project layer');
   }
   const pictures = [...Object.values(candidate.layerPixelData ?? {}), ...(candidate.paths ?? []).map(p => p?.imageData)];
   if (!pictures.every(isEmbeddedImage)) throw new Error('Invalid project image');
+  // Until 1.2 every normal group let its layers blend with those below, which is now a mode of its own.
+  if (/^1\.[0-2]$/.test(String(candidate.metadata.version))) {
+    for (const layer of candidate.layers) if (layer.type === 'group' && layer.blendMode === 'Normal') layer.blendMode = 'Pass Through';
+  }
   return candidate as ProjectData;
 }
 

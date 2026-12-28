@@ -62,6 +62,8 @@ function createEditorState() {
   let showTransformControls = $state(true);
   let autoSelect = $state(true);
   let projectName = $state('Untitled');
+  /** File type that Save writes. */
+  let projectFormat = $state<'psd' | 'reevimg'>('psd');
   let projectModified = $state(false);
   let undoStack = $state.raw<HistoryEntry[]>([]);
   let redoStack = $state.raw<HistoryEntry[]>([]);
@@ -419,7 +421,7 @@ function createEditorState() {
     }
     const now = new Date().toISOString();
     return {
-      metadata: { name: projectName, version: '1.2', created: now, modified: now },
+      metadata: { name: projectName, version: '1.3', format: projectFormat, created: now, modified: now },
       canvas: { width: canvas.width, height: canvas.height, background: canvas.background },
       layers: layers.map(l => ({
         ...l, mask: l.mask?.canvas ? { enabled: l.mask.enabled, imageData: l.mask.canvas.toDataURL('image/png') } : undefined,
@@ -466,6 +468,8 @@ function createEditorState() {
     set autoSelect(v: boolean) { autoSelect = v; },
     get projectName() { return projectName; },
     set projectName(v: string) { projectName = v; },
+    get projectFormat() { return projectFormat; },
+    set projectFormat(v: 'psd' | 'reevimg') { projectFormat = v; },
     get projectModified() { return projectModified; },
     set projectModified(v: boolean) { projectModified = v; },
     get canUndo() { return undoStack.length > 0; },
@@ -731,7 +735,7 @@ function createEditorState() {
       if (!top) return;
       pushHistory('Group Layers');
       const count = layers.filter(l => l.type === 'group').length;
-      const group = makeLayer(newId('group'), `Group ${count + 1}`, { type: 'group', parent: top.parent });
+      const group = makeLayer(newId('group'), `Group ${count + 1}`, { type: 'group', blendMode: 'Pass Through', parent: top.parent });
       const inside = new Set(picked.map(l => l.id));
       layers = arrange(layers.flatMap(l => {
         const moved = inside.has(l.id) ? { ...l, parent: group.id } : l;
@@ -854,7 +858,9 @@ function createEditorState() {
       const c = mergedCanvas(withContents(layers, [id]).map(l => (l.id === id ? { ...l, visible: true, opacity: 100, blendMode: 'Normal', clipped: false } : l)));
       pushHistory('Merge Group');
       const { name, visible, locked, opacity, blendMode, parent, clipped } = group;
-      replaceWithPixels(id, makeLayer(id, name, { visible, locked, opacity, blendMode, parent, clipped }), c);
+      replaceWithPixels(id, makeLayer(id, name, {
+        visible, locked, opacity, blendMode: blendMode === 'Pass Through' ? 'Normal' : blendMode, parent, clipped,
+      }), c);
     },
     /** Merges the selected layers, the active group, or the active layer with the one below. */
     mergeDown() {
@@ -889,17 +895,15 @@ function createEditorState() {
       activeLayerId = 'background';
       editingMaskLayerId = null;
     },
-    updateLayerStyles(id: string, styles: LayerStyles) {
-      pushHistory('Layer Styles');
-      patchLayer(id, { styles });
-    },
+    /** Changes styles without a history step; the caller commits one. */
+    setLayerStyles(id: string, styles: LayerStyles) { patchLayer(id, { styles }); },
     setCornerRadius(id: string, radius: number) {
       pushHistory('Round Corners');
       patchLayer(id, { cornerRadius: radius });
     },
     /** Changes adjustments without a history step; the caller commits one. */
     setAdjustments(id: string, patch: Partial<Adjustments>) {
-      patchLayer(id, { adjustments: { ...defaultAdjustments(), ...findLayer(id)?.adjustments, ...patch } });
+      patchLayer(id, { adjustments: { ...defaultAdjustments(), ...findLayer(id)?.adjustments, exact: undefined, ...patch } });
     },
     invertLayer() {
       pushHistory('Invert');
@@ -1099,6 +1103,7 @@ function createEditorState() {
     /** Replaces the whole document. Layers are listed bottom to top. */
     loadLayers(name: string, w: number, h: number, bg: string, items: { layer: Layer; canvas?: HTMLCanvasElement }[]) {
       projectName = name;
+      projectFormat = 'psd';
       canvas = { ...canvas, width: w, height: h, background: bg, fitToScreen: true, panX: 0, panY: 0 };
       layers = arrange(items.map(i => i.layer));
       layerCanvases = new Map(items.flatMap(i => (i.canvas ? [[i.layer.id, i.canvas] as const] : [])));
@@ -1126,6 +1131,7 @@ function createEditorState() {
       )));
       this.loadLayers(data.metadata.name, width, height, data.canvas.background ?? '#ffffff', items);
       paths = loadedPaths;
+      projectFormat = data.metadata.format === 'psd' ? 'psd' : 'reevimg';
     },
     getProjectData,
     markModified() {

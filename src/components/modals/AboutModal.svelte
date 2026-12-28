@@ -18,8 +18,9 @@
           <span class="logo-text">ReImaage</span>
         </div>
         <p class="desc">A privacy-first, offline-first image editor.</p>
-        <p class="version">Version 0.3.0</p>
+        <p class="version">Version 0.4.0</p>
         <p class="tech">Built with Svelte 5, TypeScript, and Vite</p>
+        <p class="tech"><a href="/third-party-notices.txt" target="_blank" rel="noopener">Third-party licenses</a></p>
       </div>
       <div class="modal-footer">
         <button class="btn-close" onclick={close}>Close</button>

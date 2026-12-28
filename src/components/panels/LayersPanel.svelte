@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { blendModes } from '../../lib/rendering/blend';
   import { editor } from '../../stores/editor.svelte';
   import { ui } from '../../stores/ui.svelte';
   import { X, Eye, FolderPlus, Plus } from '@lucide/svelte';
@@ -45,12 +46,8 @@
       <div class="layers-toolbar">
         <div class="blend-row">
           <select class="blend-select" bind:value={editor.contextBlendMode}>
-            <option>Normal</option><option>Multiply</option><option>Screen</option>
-            <option>Overlay</option><option>Darken</option><option>Lighten</option>
-            <option>Color Dodge</option><option>Color Burn</option><option>Hard Light</option>
-            <option>Soft Light</option><option>Difference</option><option>Exclusion</option>
-            <option>Hue</option><option>Saturation</option><option>Color</option>
-            <option>Luminosity</option>
+            {#if editor.activeLayer?.type === 'group'}<option>Pass Through</option>{/if}
+        {#each blendModes as mode}<option>{mode}</option>{/each}
           </select>
           <div class="opacity-group">
             <span class="label-sm">Opacity:</span>

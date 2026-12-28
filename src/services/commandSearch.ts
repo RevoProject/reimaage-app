@@ -10,13 +10,13 @@ export interface Command {
 /** Other names people type for a function (English and Polish). */
 const synonyms: Record<string, string> = {
   'new-project': 'create document nowy projekt',
-  'open-image': 'load photo otwórz obraz zdjęcie',
-  'open-project': 'load otwórz projekt',
+  'open-image': 'load photo heic tiff pdf illustrator ai coreldraw cdr svg otwórz obraz zdjęcie',
+  'open-project': 'load psd otwórz projekt',
   'import-layer': 'place photo importuj obraz',
   'import-svg': 'vector importuj wektor',
-  'save': 'zapisz projekt',
-  'save-as': 'zapisz jako',
-  'export': 'download jpg jpeg png webp eksport pobierz',
+  'save': 'psd zapisz projekt',
+  'save-as': 'psd reevimg format zapisz jako',
+  'export': 'download jpg jpeg png webp gif tiff bmp ico pdf svg eksport pobierz',
   'quick-export-png': 'download szybki eksport',
   'export-psd': 'photoshop eksport',
   'import-psd': 'photoshop import',

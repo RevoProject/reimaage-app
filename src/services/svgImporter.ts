@@ -1,6 +1,10 @@
-export async function importSvgAsRaster(file: File): Promise<{ canvas: HTMLCanvasElement; name: string; width: number; height: number; svgSource: string }> {
+/** Absolute CSS lengths in pixels. */
+const UNITS: Record<string, number> = { in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, em: 16, rem: 16, ex: 8 };
 
-    if (file.size > 10 * 1024 * 1024 || file.type !== 'image/svg+xml' && !file.name.toLowerCase().endsWith('.svg')) throw new Error('Unsupported SVG');
+/** `atLeast` enlarges small drawings until their longer side has that many pixels. */
+export async function importSvgAsRaster(file: File, atLeast = 0): Promise<{ canvas: HTMLCanvasElement; name: string; width: number; height: number; svgSource: string }> {
+
+    if (file.size > 50 * 1024 * 1024 || file.type !== 'image/svg+xml' && !file.name.toLowerCase().endsWith('.svg')) throw new Error('Unsupported SVG');
     const svgText = await file.text();
     if (/<script\b|\bon\w+\s*=|javascript:/i.test(svgText)) throw new Error('Unsupported SVG');
     const parser = new DOMParser();
@@ -12,10 +16,13 @@ export async function importSvgAsRaster(file: File): Promise<{ canvas: HTMLCanva
     const viewBox = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
     const size = (attribute: string, fallback: number) => {
       const value = svg.getAttribute(attribute) ?? '';
-      return Math.round(!value || value.endsWith('%') ? fallback : Number.parseFloat(value));
+      const unit = UNITS[value.match(/[a-z]+$/i)?.[0].toLowerCase() ?? ''] ?? 1;
+      return !value || value.endsWith('%') ? fallback : Number.parseFloat(value) * unit;
     };
-    const width = size('width', viewBox[2] || 800);
-    const height = size('height', viewBox[3] || 600);
+    const drawn = [size('width', viewBox[2] || 800), size('height', viewBox[3] || 600)];
+    if (!svg.hasAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${drawn[0]} ${drawn[1]}`);
+    const enlarge = Math.max(1, atLeast / Math.max(...drawn));
+    const [width, height] = drawn.map(v => Math.round(v * enlarge));
     // Without absolute dimensions some browsers draw nothing.
     svg.setAttribute('width', String(width));
     svg.setAttribute('height', String(height));

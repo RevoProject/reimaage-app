@@ -1,15 +1,10 @@
 /** Draws layers with their adjustments, masks, styles and blend modes. Used for the view, export, merge and PSD. */
-import type { Bounds, Layer, LayerStyles } from '../../types/editor';
+import type { BlendMode, Bounds, Layer, LayerStyles } from '../../types/editor';
 import { childrenOf } from '../layers/layerTree';
 import { hasAdjustments } from '../pixels';
 import { adjustCanvas } from './adjust';
-
-export const blendOperations: Record<string, GlobalCompositeOperation> = {
-  'Normal': 'source-over', 'Multiply': 'multiply', 'Screen': 'screen', 'Overlay': 'overlay', 'Darken': 'darken',
-  'Lighten': 'lighten', 'Color Dodge': 'color-dodge', 'Color Burn': 'color-burn', 'Hard Light': 'hard-light',
-  'Soft Light': 'soft-light', 'Difference': 'difference', 'Exclusion': 'exclusion', 'Hue': 'hue',
-  'Saturation': 'saturation', 'Color': 'color', 'Luminosity': 'luminosity',
-};
+import { blend } from './blend';
+import { bevel, fillGradient, satin } from './effects';
 
 export function makeCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -121,8 +116,9 @@ export function blurredShape(src: HTMLCanvasElement, color: string, blur: number
   return out;
 }
 
-interface Piece { canvas: HTMLCanvasElement; operation: GlobalCompositeOperation; opacity: number }
-interface Parts { under: Piece[]; main: HTMLCanvasElement; x: number; y: number }
+interface Piece { canvas: HTMLCanvasElement; mode: BlendMode; opacity: number }
+/** Shadows lie under the layer; the other effects cover it and the layers clipped to it, each with its own blend mode. */
+interface Parts { under: Piece[]; main: HTMLCanvasElement; x: number; y: number; over: Piece[] }
 
 const anyStyle = (s: LayerStyles | undefined) => !!s && Object.values(s).some(v => v?.enabled);
 
@@ -159,24 +155,20 @@ function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: numbe
 
   const fill = (layer.fill ?? 100) / 100;
   const styles = layer.styles;
-  if (!anyStyle(styles) && fill === 1) return { under: [], main: content, x: 0, y: 0 };
+  if (!anyStyle(styles) && fill === 1) return { under: [], main: content, x: 0, y: 0, over: [] };
 
   const main = makeCanvas(w, h);
   const m = main.getContext('2d')!;
   m.globalAlpha = fill;
   m.drawImage(content, 0, 0);
-  const under: Piece[] = [];
+  const under: Piece[] = [], over: Piece[] = [];
 
   /** Paints an effect only where the layer has pixels. */
-  const inside = (effect: HTMLCanvasElement, operation: GlobalCompositeOperation, opacity: number) => {
+  const inside = (effect: HTMLCanvasElement, mode: BlendMode, opacity: number) => {
     const e = effect.getContext('2d')!;
     e.globalCompositeOperation = 'destination-in';
     e.drawImage(content, 0, 0);
-    m.globalAlpha = opacity;
-    m.globalCompositeOperation = operation;
-    m.drawImage(effect, 0, 0);
-    m.globalCompositeOperation = 'source-over';
-    m.globalAlpha = 1;
+    over.push({ canvas: effect, mode, opacity });
   };
   const offset = (angle: number, distance: number) => {
     const a = (angle * Math.PI) / 180;
@@ -191,19 +183,30 @@ function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: numbe
     return out;
   };
 
-  const { dropShadow: ds, outerGlow: og, colorOverlay: co, innerGlow: ig, innerShadow: is, stroke: st } = styles ?? {};
+  const { dropShadow: ds, outerGlow: og, colorOverlay: co, innerGlow: ig, innerShadow: is, stroke: st, gradientOverlay: go, satin: sa, bevel: be } = styles ?? {};
   if (ds?.enabled) {
     const [dx, dy] = offset(ds.angle, ds.distance);
-    under.push({ canvas: blurredShape(dilate(content, ds.spread), ds.color, ds.size, dx, dy), operation: 'source-over', opacity: ds.opacity / 100 });
+    under.push({ canvas: blurredShape(dilate(content, ds.spread), ds.color, ds.size, dx, dy), mode: ds.blendMode ?? 'Normal', opacity: ds.opacity / 100 });
   }
   if (og?.enabled) {
-    under.push({ canvas: blurredShape(dilate(content, og.spread), og.color, og.size), operation: blendOperations[og.blendMode], opacity: og.opacity / 100 });
+    under.push({ canvas: blurredShape(dilate(content, og.spread), og.color, og.size), mode: og.blendMode, opacity: og.opacity / 100 });
   }
-  if (co?.enabled) inside(tinted(content, co.color), blendOperations[co.blendMode], co.opacity / 100);
-  if (ig?.enabled) inside(fromEdges(ig.color, ig.size, ig.spread, 0, 0), blendOperations[ig.blendMode], ig.opacity / 100);
+  // An almost empty layer must not reveal the shadow under itself.
+  if (fill < 1) for (const { canvas } of under) draw(canvas.getContext('2d')!, content, 0, 0, 'destination-out', 1);
+  if (go?.enabled) {
+    const b = contentBounds(content);
+    if (b) {
+      const painted = makeCanvas(w, h);
+      fillGradient(painted, go, b);
+      inside(painted, go.blendMode, go.opacity / 100);
+    }
+  }
+  if (co?.enabled) inside(tinted(content, co.color), co.blendMode, co.opacity / 100);
+  if (sa?.enabled) inside(satin(content, sa), sa.blendMode, sa.opacity / 100);
+  if (ig?.enabled) inside(fromEdges(ig.color, ig.size, ig.spread, 0, 0), ig.blendMode, ig.opacity / 100);
   if (is?.enabled) {
     const [dx, dy] = offset(is.angle, is.distance);
-    inside(fromEdges(is.color, is.size, 0, dx, dy), 'source-over', is.opacity / 100);
+    inside(fromEdges(is.color, is.size, 0, dx, dy), is.blendMode ?? 'Normal', is.opacity / 100);
   }
   if (st?.enabled && st.size > 0) {
     const out = st.position === 'outside' ? st.size : st.position === 'center' ? st.size / 2 : 0;
@@ -211,9 +214,13 @@ function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: numbe
     const b = band.getContext('2d')!;
     b.globalCompositeOperation = 'destination-out';
     b.drawImage(st.position === 'outside' ? content : erode(content, st.size - out), 0, 0);
-    m.drawImage(band, 0, 0);
+    over.push({ canvas: band, mode: st.blendMode ?? 'Normal', opacity: (st.opacity ?? 100) / 100 });
   }
-  return { under, main, x: 0, y: 0 };
+  if (be?.enabled) {
+    const { highlight, shadow } = bevel(content, be, contentBounds(content));
+    over.push({ canvas: highlight, mode: be.highlightMode ?? 'Screen', opacity: be.highlightOpacity / 100 }, { canvas: shadow, mode: be.shadowMode ?? 'Multiply', opacity: be.shadowOpacity / 100 });
+  }
+  return { under, main, x: 0, y: 0, over };
 }
 
 /** The canvas drawn through a matrix onto a new canvas of the given size. */
@@ -276,9 +283,22 @@ function signature(s: Scene, layer: Layer): string {
   ]);
 }
 
-/** A plain group only organises: its contents blend with the layers below as if there were no group. */
+/** The group's layers blend with those below as if there were no group. Styles need the group as one picture. */
 function passesThrough(layer: Layer): boolean {
-  return layer.type === 'group' && layer.blendMode === 'Normal' && layer.opacity === 100 && !needsParts(layer);
+  return layer.type === 'group' && layer.blendMode === 'Pass Through' && !needsParts({ ...layer, mask: undefined });
+}
+
+/** Draws something and then takes it back as far as opacity and mask demand. */
+function partly(ctx: CanvasRenderingContext2D, opacity: number, mask: HTMLCanvasElement | undefined, paint: () => void) {
+  if (opacity >= 1 && !mask) { paint(); return; }
+  const before = cloneCanvas(ctx.canvas);
+  paint();
+  const share = makeCanvas(before.width, before.height), k = share.getContext('2d')!;
+  k.globalAlpha = opacity;
+  if (mask) k.drawImage(mask, 0, 0); else k.fillRect(0, 0, share.width, share.height);
+  draw(ctx, share, 0, 0, 'destination-in', 1);
+  draw(before.getContext('2d')!, share, 0, 0, 'destination-out', 1);
+  draw(ctx, before, 0, 0, 'lighter', 1);
 }
 
 function partsOf(s: Scene, layer: Layer): Parts | null {
@@ -306,7 +326,7 @@ function partsOf(s: Scene, layer: Layer): Parts | null {
     }
   }
   if (!source) return null;
-  if (!needsParts(layer)) return { under: [], main: source, x, y };
+  if (!needsParts(layer)) return { under: [], main: source, x, y, over: [] };
   if (preview && layer.mask?.canvas) layer = { ...layer, mask: { ...layer.mask, canvas: transformed(layer.mask.canvas, preview.matrix, 0, 0, w, h) } };
 
   const mask = layer.mask?.enabled ? layer.mask.canvas : undefined;
@@ -325,8 +345,6 @@ function draw(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, x: numbe
   ctx.drawImage(canvas, x, y);
   ctx.restore();
 }
-
-const operationOf = (layer: Layer) => blendOperations[layer.blendMode] ?? 'source-over';
 
 /** Changes what is already on the canvas. `below` names that content. */
 function drawAdjustment(s: Scene, ctx: CanvasRenderingContext2D, layer: Layer, below: string) {
@@ -353,7 +371,7 @@ function drawAdjustment(s: Scene, ctx: CanvasRenderingContext2D, layer: Layer, b
   const mixed = makeCanvas(w, h);
   const m = mixed.getContext('2d')!;
   m.drawImage(ctx.canvas, 0, 0);
-  draw(m, changed, 0, 0, operationOf(layer), alpha);
+  blend(m, changed, 0, 0, layer.blendMode, alpha);
   draw(m, ctx.canvas as HTMLCanvasElement, 0, 0, 'destination-in', 1);
   draw(ctx, mixed, 0, 0, 'copy', 1);
 }
@@ -369,11 +387,13 @@ function drawSiblings(s: Scene, ctx: CanvasRenderingContext2D, items: Layer[], b
     if (layer.type === 'adjustment') {
       drawAdjustment(s, ctx, layer, below);
     } else if (passesThrough(layer) && clipped.length === 0) {
-      drawSiblings(s, ctx, childrenOf(s.layers, layer.id), below);
+      let mask = layer.mask?.enabled ? layer.mask.canvas : undefined;
+      if (mask && s.preview?.layerIds.includes(layer.id)) mask = transformed(mask, s.preview.matrix, 0, 0, s.w, s.h);
+      const from = below;
+      partly(ctx, alpha, mask, () => drawSiblings(s, ctx, childrenOf(s.layers, layer.id), from));
     } else {
       const parts = partsOf(s, layer);
       if (parts) {
-        for (const piece of parts.under) draw(ctx, piece.canvas, 0, 0, piece.operation, piece.opacity * alpha);
         let { main, x, y } = parts;
         if (clipped.length > 0) {
           const shape = makeCanvas(s.w, s.h);
@@ -384,7 +404,13 @@ function drawSiblings(s: Scene, ctx: CanvasRenderingContext2D, items: Layer[], b
           draw(stackCtx, shape, 0, 0, 'destination-in', 1);
           main = stack; x = 0; y = 0;
         }
-        draw(ctx, main, x, y, operationOf(layer), alpha);
+        const paint = (opacity: number) => {
+          for (const piece of parts.under) blend(ctx, piece.canvas, 0, 0, piece.mode, piece.opacity);
+          blend(ctx, main, x, y, layer.blendMode, opacity);
+          for (const piece of parts.over) blend(ctx, piece.canvas, 0, 0, piece.mode, piece.opacity);
+        };
+        if (parts.under.length + parts.over.length === 0) paint(alpha);
+        else partly(ctx, alpha, undefined, () => paint(1));
       }
     }
     below += signature(s, layer) + clipped.map(l => signature(s, l)).join();

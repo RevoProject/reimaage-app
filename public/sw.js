@@ -1,6 +1,8 @@
 // Network first: online visitors always get the current version, the cache is used only without a connection.
 const CACHE = 'reimaage-v1';
 const LIMIT = 80;
+// Readers of rare formats weigh several megabytes, so they are kept only after their first use.
+const LARGE = /\/(pdf|wasm-bundle|libheif|corel|UTIF)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -10,7 +12,7 @@ self.addEventListener('install', (event) => {
     // Follow the file names mentioned in the page, scripts and styles: this also covers fonts, the worker and lazy parts.
     const seen = new Set();
     const visit = async (text) => {
-      const found = [...text.matchAll(/[\w-]+\.(?:js|css|woff2)\b/g)].map((m) => `/assets/${m[0]}`).filter((u) => !seen.has(u));
+      const found = [...text.matchAll(/[\w-]+\.(?:js|css|woff2)\b/g)].map((m) => `/assets/${m[0]}`).filter((u) => !seen.has(u) && !LARGE.test(u));
       found.forEach((u) => seen.add(u));
       await Promise.all(found.map(async (url) => {
         const response = await fetch(url);

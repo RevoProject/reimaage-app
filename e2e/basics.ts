@@ -446,7 +446,7 @@ scenario('layer styles and corners', async () => {
   await runAction('layer-styles');
   await wait(100);
   const c = $$('.style-nav-item input');
-  c[0].click();
+  c[1].click();
   await wait(50);
   await slide('#blend-stroke-size', 10);
   btn('OK').click();
@@ -455,17 +455,17 @@ scenario('layer styles and corners', async () => {
   eq(px(200, 80), BLUE, 'body', 300);
   await runAction('layer-styles');
   await wait(100);
-  ok($$('.style-nav-item input')[0].checked, 'reopen');
+  ok($$('.style-nav-item input')[1].checked, 'reopen');
   btn('Cancel').click();
-  editor.updateLayerStyles(id, {
+  editor.setLayerStyles(id, {
     dropShadow: { enabled: true, angle: 180, distance: 20, size: 0, spread: 0, color: '#00ff00', opacity: 100 },
   });
   await wait(100);
   eq(px(235, 100), [0, 255, 0, 255], 'shadow', 3);
-  editor.updateLayerStyles(id, { colorOverlay: { enabled: true, color: '#00ff00', blendMode: 'Normal', opacity: 100 } });
+  editor.setLayerStyles(id, { colorOverlay: { enabled: true, color: '#00ff00', blendMode: 'Normal', opacity: 100 } });
   await wait(100);
   eq(px(200, 100), [0, 255, 0, 255], 'overlay');
-  editor.updateLayerStyles(id, {});
+  editor.setLayerStyles(id, {});
   editor.setCornerRadius(id, 25);
   await wait(100);
   eq(px(176, 76), RED, 'corner', 300);
@@ -671,6 +671,7 @@ scenario('save and reopen project', async () => {
   await wait(100);
   const a = [px(10, 10), px(300, 150), px(180, 80), px(210, 110)];
   eq(editor.projectModified, true, 'dirty');
+  editor.projectFormat = 'reevimg';
   await key('s', { ctrlKey: true });
   await wait(400);
   eq(editor.projectModified, false, 'saved');
@@ -716,10 +717,10 @@ scenario('psd round trip', async () => {
   await wait(500);
   eq(
     editor.layers.map((l) => l.name),
-    ['Background Color', 'Background', 't'],
+    ['Background', 't'],
     'layers',
   );
-  eq([editor.layers[2].opacity, editor.layers[2].blendMode], [50, 'Multiply'], 'props', 1);
+  eq([editor.layers[1].opacity, editor.layers[1].blendMode], [50, 'Multiply'], 'props', 1);
   [px(10, 10), px(300, 150), px(210, 110)].forEach((p, i) => eq(p, a[i], 'px' + i, 2));
 });
 scenario('unsaved changes confirm, close, new', async () => {
@@ -737,7 +738,7 @@ scenario('unsaved changes confirm, close, new', async () => {
   eq(editor.layers.length, 1, 'closed');
   await runAction('new-project');
   await wait(80);
-  const s = $$('.sm-select');
+  const s = $$('.sm-select').slice(1);
   s[1].value = 'transparent';
   s[1].dispatchEvent(new Event('change', { bubbles: true }));
   s[0].value = 'in';

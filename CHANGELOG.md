@@ -2,6 +2,23 @@
 
 All notable changes to ReImaage will be documented in this file.
 
+## [0.4.0] - 2026-12-28
+
+### Added
+- Opening and importing HEIC, TIFF, PDF, Illustrator (`.ai`) and CorelDRAW (`.cdr`) files; pages become layers
+- Export to GIF, TIFF, BMP, ICO, PDF and SVG
+- Bevel & Emboss, Satin and Gradient Overlay; blend modes for shadows and strokes; live preview in Layer Styles
+- Dissolve, Linear Burn, Darker Color, Linear Dodge, Lighter Color, Vivid Light, Linear Light, Pin Light, Hard Mix, Subtract, Divide, and Pass Through for groups
+- PSD: text stays editable, layer styles are exported, vector masks, shape and pattern fills, artboards, `.psb`, Lab and Duotone files
+
+### Changed
+- Projects are saved as PSD by default; New Project and Save As offer `.reevimg`
+- Colors of imported PSD adjustment layers follow Photoshop's own formulas
+
+### Fixed
+- Groups in PSD files blend as in Photoshop; many files looked different
+- SVG sizes in millimeters, inches and points
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

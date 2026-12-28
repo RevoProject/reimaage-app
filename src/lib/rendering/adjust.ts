@@ -104,6 +104,9 @@ class ColorTable {
   }
 }
 
+/** These jump from one colour to the next, which a table with gaps would blur. */
+const jumps = (adj: Adjustments) => adj.exact?.type === 'threshold' || adj.exact?.type === 'posterize';
+
 let table: ColorTable | null | undefined;
 
 function onGpu(source: HTMLCanvasElement, adj: Adjustments, opaque: boolean, allowSoftware: boolean): HTMLCanvasElement | null {
@@ -127,7 +130,7 @@ function onGpu(source: HTMLCanvasElement, adj: Adjustments, opaque: boolean, all
 export function adjustCanvas(canvas: HTMLCanvasElement, adj: Adjustments, { fast = false, opaque = false, allowSoftware = false } = {}): void {
   const { width, height } = canvas;
   const ctx = canvas.getContext('2d')!;
-  if (fast && table !== null && width * height >= GPU_PIXELS) {
+  if (fast && !jumps(adj) && table !== null && width * height >= GPU_PIXELS) {
     const result = onGpu(canvas, adj, opaque, allowSoftware);
     if (result) {
       ctx.clearRect(0, 0, width, height);

@@ -4,93 +4,123 @@
   import { modals } from '../../stores/modals.svelte';
   import { X } from '@lucide/svelte';
   import ColorPicker from '../editor/ColorPicker.svelte';
-  import type { LayerStyles, BlendMode } from '../../types/editor';
+  import { blendModes } from '../../lib/rendering/blend';
+  import type { GradientStop, HistoryEntry, LayerStyles } from '../../types/editor';
 
-  const blendModes: BlendMode[] = ['Normal', 'Multiply', 'Screen', 'Overlay', 'Darken', 'Lighten', 'Color Dodge', 'Color Burn', 'Hard Light', 'Soft Light', 'Difference', 'Exclusion', 'Hue', 'Saturation', 'Color', 'Luminosity'];
+  type Key = keyof LayerStyles;
+  type Values = Record<string, any>;
+  /** What a field edits: a number with a slider, a colour, a choice, a check mark or the ends of a gradient. */
+  type Field = { name: string; label: string } & (
+    { type: 'range'; min?: number; max: number; unit: string } | { type: 'color' } | { type: 'check' } | { type: 'blend' } |
+    { type: 'choice'; options: [value: string, label: string][] } | { type: 'stop'; end: 0 | 1 });
 
-  const styleSections = [
-    { key: 'stroke' as const, label: 'Stroke' },
-    { key: 'innerShadow' as const, label: 'Inner Shadow' },
-    { key: 'innerGlow' as const, label: 'Inner Glow' },
-    { key: 'colorOverlay' as const, label: 'Color Overlay' },
-    { key: 'outerGlow' as const, label: 'Outer Glow' },
-    { key: 'dropShadow' as const, label: 'Drop Shadow' },
+  const range = (name: string, label: string, max: number, unit = 'px', min = 0): Field => ({ type: 'range', name, label, max, unit, min });
+  const angle = range('angle', 'Angle', 360, '°');
+  const size = range('size', 'Size', 250);
+  const opacity = range('opacity', 'Opacity', 100, '%');
+  const color: Field = { type: 'color', name: 'color', label: 'Color' };
+  const blend: Field = { type: 'blend', name: 'blendMode', label: 'Blend Mode' };
+
+  /** In the order of Photoshop's list. */
+  const sections: { key: Key; label: string; defaults: Values; fields: Field[] }[] = [
+    {
+      key: 'bevel', label: 'Bevel & Emboss',
+      defaults: {
+        style: 'inner', direction: 'up', depth: 100, size: 7, soften: 0, angle: 120, altitude: 30,
+        highlightColor: '#ffffff', highlightOpacity: 50, shadowColor: '#000000', shadowOpacity: 50, highlightMode: 'Screen', shadowMode: 'Multiply',
+      },
+      fields: [
+        { type: 'choice', name: 'style', label: 'Style', options: [['inner', 'Inner Bevel'], ['outer', 'Outer Bevel'], ['emboss', 'Emboss']] },
+        { type: 'choice', name: 'direction', label: 'Direction', options: [['up', 'Up'], ['down', 'Down']] },
+        range('depth', 'Depth', 1000, '%', 1), size, range('soften', 'Soften', 16), angle, range('altitude', 'Altitude', 90, '°'),
+        { type: 'color', name: 'highlightColor', label: 'Highlight' }, range('highlightOpacity', 'Highlight Opacity', 100, '%'),
+        { type: 'color', name: 'shadowColor', label: 'Shadow' }, range('shadowOpacity', 'Shadow Opacity', 100, '%'),
+      ],
+    },
+    {
+      key: 'stroke', label: 'Stroke', defaults: { size: 3, color: '#000000', position: 'outside', opacity: 100, blendMode: 'Normal' },
+      fields: [size, color, { type: 'choice', name: 'position', label: 'Position', options: [['outside', 'Outside'], ['inside', 'Inside'], ['center', 'Center']] }, blend, opacity],
+    },
+    { key: 'innerShadow', label: 'Inner Shadow', defaults: { angle: 120, distance: 3, size: 5, color: '#000000', opacity: 75, blendMode: 'Multiply' }, fields: [angle, range('distance', 'Distance', 250), size, color, blend, opacity] },
+    { key: 'innerGlow', label: 'Inner Glow', defaults: { size: 5, spread: 0, color: '#ffffff', opacity: 75, blendMode: 'Normal' }, fields: [size, range('spread', 'Spread', 250), color, opacity, blend] },
+    {
+      key: 'satin', label: 'Satin', defaults: { angle: 19, distance: 11, size: 14, invert: true, color: '#000000', opacity: 50, blendMode: 'Multiply' },
+      fields: [angle, range('distance', 'Distance', 250), size, { type: 'check', name: 'invert', label: 'Invert' }, color, blend, opacity],
+    },
+    { key: 'colorOverlay', label: 'Color Overlay', defaults: { color: '#000000', blendMode: 'Normal', opacity: 100 }, fields: [color, blend, opacity] },
+    {
+      key: 'gradientOverlay', label: 'Gradient Overlay',
+      defaults: { stops: [{ at: 0, color: '#000000', opacity: 1 }, { at: 1, color: '#ffffff', opacity: 1 }], style: 'linear', angle: 90, scale: 100, reverse: false, opacity: 100, blendMode: 'Normal' },
+      fields: [
+        { type: 'stop', name: 'from', label: 'From', end: 0 }, { type: 'stop', name: 'to', label: 'To', end: 1 },
+        { type: 'choice', name: 'style', label: 'Style', options: [['linear', 'Linear'], ['radial', 'Radial'], ['angle', 'Angle'], ['reflected', 'Reflected'], ['diamond', 'Diamond']] },
+        { type: 'check', name: 'reverse', label: 'Reverse' }, angle, range('scale', 'Scale', 150, '%', 10), blend, opacity,
+      ],
+    },
+    { key: 'outerGlow', label: 'Outer Glow', defaults: { size: 5, spread: 0, color: '#ffffff', opacity: 75, blendMode: 'Normal' }, fields: [size, range('spread', 'Spread', 250), color, opacity, blend] },
+    { key: 'dropShadow', label: 'Drop Shadow', defaults: { angle: 120, distance: 3, size: 5, spread: 0, color: '#000000', opacity: 75, blendMode: 'Multiply' }, fields: [angle, range('distance', 'Distance', 250), size, range('spread', 'Spread', 250), color, blend, opacity] },
   ];
 
-  let activeSection = $state<string>('stroke');
-  const fieldId = (name: string) => `blend-${name}`;
+  let activeSection = $state<Key>('stroke');
+  let values = $state<Record<Key, Values>>(read(undefined));
+  let before: HistoryEntry | null = null;
+  const active = $derived(sections.find(s => s.key === activeSection)!);
+  const current = $derived(values[activeSection]);
+  const fieldId = (name: string) => `blend-${activeSection}-${name}`;
 
-  const defaults = () => ({
-    stroke: { enabled: false, size: 1, color: '#000000', position: 'outside' as 'outside' | 'inside' | 'center' },
-    innerShadow: { enabled: false, angle: 120, distance: 3, size: 5, color: '#000000', opacity: 75 },
-    innerGlow: { enabled: false, size: 5, spread: 0, color: '#ffffff', opacity: 75, blendMode: 'Normal' as BlendMode },
-    colorOverlay: { enabled: false, color: '#000000', blendMode: 'Normal' as BlendMode, opacity: 100 },
-    outerGlow: { enabled: false, size: 5, spread: 0, color: '#ffffff', opacity: 75, blendMode: 'Normal' as BlendMode },
-    dropShadow: { enabled: false, angle: 120, distance: 3, size: 5, spread: 0, color: '#000000', opacity: 75 },
-  });
-
-  let stroke = $state(defaults().stroke);
-  let innerShadow = $state(defaults().innerShadow);
-  let innerGlow = $state(defaults().innerGlow);
-  let colorOverlay = $state(defaults().colorOverlay);
-  let outerGlow = $state(defaults().outerGlow);
-  let dropShadow = $state(defaults().dropShadow);
+  function read(styles: LayerStyles | undefined) {
+    return Object.fromEntries(sections.map(s => [s.key, { enabled: false, ...structuredClone(s.defaults), ...$state.snapshot(styles?.[s.key]) }])) as unknown as Record<Key, Values>;
+  }
 
   $effect(() => {
     if (!modals.blendingOptionsOpen || !modals.blendingOptionsLayerId) return;
     const id = modals.blendingOptionsLayerId;
     untrack(() => {
-      const s = editor.layers.find(l => l.id === id)?.styles;
-      const d = defaults();
-      stroke = { ...d.stroke, ...s?.stroke };
-      innerShadow = { ...d.innerShadow, ...s?.innerShadow };
-      innerGlow = { ...d.innerGlow, ...s?.innerGlow };
-      colorOverlay = { ...d.colorOverlay, ...s?.colorOverlay };
-      outerGlow = { ...d.outerGlow, ...s?.outerGlow };
-      dropShadow = { ...d.dropShadow, ...s?.dropShadow };
-      activeSection = 'stroke';
+      const styles = editor.layers.find(l => l.id === id)?.styles;
+      before = editor.captureState('Layer Styles');
+      values = read(styles);
+      activeSection = sections.find(s => values[s.key].enabled)?.key ?? 'stroke';
     });
   });
 
-  function isEnabled(key: string): boolean {
-    switch (key) {
-      case 'stroke': return stroke.enabled;
-      case 'innerShadow': return innerShadow.enabled;
-      case 'innerGlow': return innerGlow.enabled;
-      case 'colorOverlay': return colorOverlay.enabled;
-      case 'outerGlow': return outerGlow.enabled;
-      case 'dropShadow': return dropShadow.enabled;
-      default: return false;
-    }
+  /** Every change is visible at once and enters the history only with OK. */
+  function preview() {
+    const id = modals.blendingOptionsLayerId;
+    if (!id) return;
+    const styles = Object.fromEntries(Object.entries($state.snapshot(values)).filter(([, v]) => v.enabled));
+    editor.setLayerStyles(id, styles as LayerStyles);
   }
 
-  function toggleEnabled(key: string) {
-    switch (key) {
-      case 'stroke': stroke = { ...stroke, enabled: !stroke.enabled }; break;
-      case 'innerShadow': innerShadow = { ...innerShadow, enabled: !innerShadow.enabled }; break;
-      case 'innerGlow': innerGlow = { ...innerGlow, enabled: !innerGlow.enabled }; break;
-      case 'colorOverlay': colorOverlay = { ...colorOverlay, enabled: !colorOverlay.enabled }; break;
-      case 'outerGlow': outerGlow = { ...outerGlow, enabled: !outerGlow.enabled }; break;
-      case 'dropShadow': dropShadow = { ...dropShadow, enabled: !dropShadow.enabled }; break;
-    }
+  function set(name: string, value: unknown) {
+    // Whoever changes a setting wants to see the effect.
+    values[activeSection] = { ...values[activeSection], enabled: true, [name]: value };
+    preview();
   }
 
-  function close() {
+  function setStop(end: 0 | 1, picked: string) {
+    const stops = values.gradientOverlay.stops as GradientStop[];
+    const edge = stops[end ? stops.length - 1 : 0], other = stops[end ? 0 : stops.length - 1];
+    set('stops', (end ? [other, { ...edge, color: picked }] : [{ ...edge, color: picked }, other]).map((s, i) => ({ ...s, at: i })));
+  }
+
+  function toggle(key: Key) {
+    values[key] = { ...values[key], enabled: !values[key].enabled };
+    activeSection = key;
+    preview();
+  }
+
+  function finish() {
+    before = null;
     modals.blendingOptionsOpen = false;
     modals.blendingOptionsLayerId = null;
   }
-
+  function close() {
+    if (before) editor.restoreState(before);
+    finish();
+  }
   function handleOk() {
-    if (!modals.blendingOptionsLayerId) return;
-    const styles: LayerStyles = {};
-    if (stroke.enabled) styles.stroke = { ...stroke };
-    if (innerShadow.enabled) styles.innerShadow = { ...innerShadow };
-    if (innerGlow.enabled) styles.innerGlow = { ...innerGlow };
-    if (colorOverlay.enabled) styles.colorOverlay = { ...colorOverlay };
-    if (outerGlow.enabled) styles.outerGlow = { ...outerGlow };
-    if (dropShadow.enabled) styles.dropShadow = { ...dropShadow };
-    editor.updateLayerStyles(modals.blendingOptionsLayerId, styles);
-    close();
+    if (before) { preview(); editor.commitHistory(before); }
+    finish();
   }
 </script>
 
@@ -103,180 +133,39 @@
       </div>
       <div class="modal-body">
         <div class="styles-sidebar">
-          {#each styleSections as section}
-            <button
-              class={['style-nav-item', { active: activeSection === section.key }]}
-              onclick={() => activeSection = section.key}
-            >
-              <input
-                type="checkbox"
-                checked={isEnabled(section.key)}
-                onclick={(e) => { e.stopPropagation(); toggleEnabled(section.key); }}
-              />
+          {#each sections as section}
+            <button class={['style-nav-item', { active: activeSection === section.key }]} onclick={() => activeSection = section.key}>
+              <input type="checkbox" checked={values[section.key].enabled} aria-label={`Use ${section.label}`} onclick={(e) => { e.stopPropagation(); toggle(section.key); }} />
               <span>{section.label}</span>
             </button>
           {/each}
         </div>
         <div class="styles-content">
-          {#if activeSection === 'stroke'}
-            <div class="style-section">
-              <h3>Stroke</h3>
+          <div class="style-section">
+            <h3>{active.label}</h3>
+            {#each active.fields as f (activeSection + f.name)}
               <div class="field">
-                <label for={fieldId('stroke-size')}>Size: {stroke.size}px</label>
-                <input id={fieldId('stroke-size')} type="range" min="0" max="100" value={stroke.size} oninput={(e) => stroke = { ...stroke, size: parseInt((e.target as HTMLInputElement).value) }} />
+                {#if f.type === 'range'}
+                  <label for={fieldId(f.name)}>{f.label}: {Math.round(current[f.name])}{f.unit}</label>
+                  <input id={fieldId(f.name)} type="range" min={f.min} max={f.max} value={current[f.name]} oninput={(e) => set(f.name, parseInt(e.currentTarget.value))} />
+                {:else if f.type === 'color'}
+                  <div class="field-label">{f.label}</div>
+                  <ColorPicker value={current[f.name]} onchange={(c) => set(f.name, c)} />
+                {:else if f.type === 'stop'}
+                  <div class="field-label">{f.label}</div>
+                  <ColorPicker value={current.stops.at(f.end ? -1 : 0).color} onchange={(c) => setStop(f.end, c)} />
+                {:else if f.type === 'check'}
+                  <label for={fieldId(f.name)}>{f.label}</label>
+                  <input id={fieldId(f.name)} type="checkbox" checked={current[f.name]} onchange={(e) => set(f.name, e.currentTarget.checked)} />
+                {:else}
+                  <label for={fieldId(f.name)}>{f.label}</label>
+                  <select id={fieldId(f.name)} value={current[f.name]} onchange={(e) => set(f.name, e.currentTarget.value)}>
+                    {#each f.type === 'blend' ? blendModes.map(m => [m, m]) : f.options as [id, label]}<option value={id}>{label}</option>{/each}
+                  </select>
+                {/if}
               </div>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={stroke.color} onchange={(c) => stroke = { ...stroke, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('stroke-position')}>Position</label>
-                <select id={fieldId('stroke-position')} value={stroke.position} onchange={(e) => stroke = { ...stroke, position: (e.target as HTMLSelectElement).value as any }}>
-                  <option value="outside">Outside</option>
-                  <option value="inside">Inside</option>
-                  <option value="center">Center</option>
-                </select>
-              </div>
-            </div>
-          {/if}
-
-          {#if activeSection === 'innerShadow'}
-            <div class="style-section">
-              <h3>Inner Shadow</h3>
-              <div class="field">
-                <label for={fieldId('inner-shadow-angle')}>Angle: {innerShadow.angle}°</label>
-                <input id={fieldId('inner-shadow-angle')} type="range" min="0" max="360" value={innerShadow.angle} oninput={(e) => innerShadow = { ...innerShadow, angle: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-shadow-distance')}>Distance: {innerShadow.distance}px</label>
-                <input id={fieldId('inner-shadow-distance')} type="range" min="0" max="30" value={innerShadow.distance} oninput={(e) => innerShadow = { ...innerShadow, distance: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-shadow-size')}>Size: {innerShadow.size}px</label>
-                <input id={fieldId('inner-shadow-size')} type="range" min="0" max="30" value={innerShadow.size} oninput={(e) => innerShadow = { ...innerShadow, size: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={innerShadow.color} onchange={(c) => innerShadow = { ...innerShadow, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-shadow-opacity')}>Opacity: {innerShadow.opacity}%</label>
-                <input id={fieldId('inner-shadow-opacity')} type="range" min="0" max="100" value={innerShadow.opacity} oninput={(e) => innerShadow = { ...innerShadow, opacity: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-            </div>
-          {/if}
-
-          {#if activeSection === 'innerGlow'}
-            <div class="style-section">
-              <h3>Inner Glow</h3>
-              <div class="field">
-                <label for={fieldId('inner-glow-size')}>Size: {innerGlow.size}px</label>
-                <input id={fieldId('inner-glow-size')} type="range" min="0" max="30" value={innerGlow.size} oninput={(e) => innerGlow = { ...innerGlow, size: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-glow-spread')}>Spread: {innerGlow.spread}px</label>
-                <input id={fieldId('inner-glow-spread')} type="range" min="0" max="30" value={innerGlow.spread} oninput={(e) => innerGlow = { ...innerGlow, spread: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={innerGlow.color} onchange={(c) => innerGlow = { ...innerGlow, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-glow-opacity')}>Opacity: {innerGlow.opacity}%</label>
-                <input id={fieldId('inner-glow-opacity')} type="range" min="0" max="100" value={innerGlow.opacity} oninput={(e) => innerGlow = { ...innerGlow, opacity: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('inner-glow-blend')}>Blend Mode</label>
-                <select id={fieldId('inner-glow-blend')} value={innerGlow.blendMode} onchange={(e) => innerGlow = { ...innerGlow, blendMode: (e.target as HTMLSelectElement).value as BlendMode }}>
-                  {#each blendModes as mode}
-                    <option value={mode}>{mode}</option>
-                  {/each}
-                </select>
-              </div>
-            </div>
-          {/if}
-
-          {#if activeSection === 'colorOverlay'}
-            <div class="style-section">
-              <h3>Color Overlay</h3>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={colorOverlay.color} onchange={(c) => colorOverlay = { ...colorOverlay, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('color-overlay-blend')}>Blend Mode</label>
-                <select id={fieldId('color-overlay-blend')} value={colorOverlay.blendMode} onchange={(e) => colorOverlay = { ...colorOverlay, blendMode: (e.target as HTMLSelectElement).value as BlendMode }}>
-                  {#each blendModes as mode}
-                    <option value={mode}>{mode}</option>
-                  {/each}
-                </select>
-              </div>
-              <div class="field">
-                <label for={fieldId('color-overlay-opacity')}>Opacity: {colorOverlay.opacity}%</label>
-                <input id={fieldId('color-overlay-opacity')} type="range" min="0" max="100" value={colorOverlay.opacity} oninput={(e) => colorOverlay = { ...colorOverlay, opacity: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-            </div>
-          {/if}
-
-          {#if activeSection === 'outerGlow'}
-            <div class="style-section">
-              <h3>Outer Glow</h3>
-              <div class="field">
-                <label for={fieldId('outer-glow-size')}>Size: {outerGlow.size}px</label>
-                <input id={fieldId('outer-glow-size')} type="range" min="0" max="30" value={outerGlow.size} oninput={(e) => outerGlow = { ...outerGlow, size: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('outer-glow-spread')}>Spread: {outerGlow.spread}px</label>
-                <input id={fieldId('outer-glow-spread')} type="range" min="0" max="30" value={outerGlow.spread} oninput={(e) => outerGlow = { ...outerGlow, spread: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={outerGlow.color} onchange={(c) => outerGlow = { ...outerGlow, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('outer-glow-opacity')}>Opacity: {outerGlow.opacity}%</label>
-                <input id={fieldId('outer-glow-opacity')} type="range" min="0" max="100" value={outerGlow.opacity} oninput={(e) => outerGlow = { ...outerGlow, opacity: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('outer-glow-blend')}>Blend Mode</label>
-                <select id={fieldId('outer-glow-blend')} value={outerGlow.blendMode} onchange={(e) => outerGlow = { ...outerGlow, blendMode: (e.target as HTMLSelectElement).value as BlendMode }}>
-                  {#each blendModes as mode}
-                    <option value={mode}>{mode}</option>
-                  {/each}
-                </select>
-              </div>
-            </div>
-          {/if}
-
-          {#if activeSection === 'dropShadow'}
-            <div class="style-section">
-              <h3>Drop Shadow</h3>
-              <div class="field">
-                <label for={fieldId('drop-shadow-angle')}>Angle: {dropShadow.angle}°</label>
-                <input id={fieldId('drop-shadow-angle')} type="range" min="0" max="360" value={dropShadow.angle} oninput={(e) => dropShadow = { ...dropShadow, angle: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('drop-shadow-distance')}>Distance: {dropShadow.distance}px</label>
-                <input id={fieldId('drop-shadow-distance')} type="range" min="0" max="30" value={dropShadow.distance} oninput={(e) => dropShadow = { ...dropShadow, distance: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('drop-shadow-size')}>Size: {dropShadow.size}px</label>
-                <input id={fieldId('drop-shadow-size')} type="range" min="0" max="30" value={dropShadow.size} oninput={(e) => dropShadow = { ...dropShadow, size: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('drop-shadow-spread')}>Spread: {dropShadow.spread}px</label>
-                <input id={fieldId('drop-shadow-spread')} type="range" min="0" max="30" value={dropShadow.spread} oninput={(e) => dropShadow = { ...dropShadow, spread: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-              <div class="field">
-                <div class="field-label">Color</div>
-                <ColorPicker value={dropShadow.color} onchange={(c) => dropShadow = { ...dropShadow, color: c }} />
-              </div>
-              <div class="field">
-                <label for={fieldId('drop-shadow-opacity')}>Opacity: {dropShadow.opacity}%</label>
-                <input id={fieldId('drop-shadow-opacity')} type="range" min="0" max="100" value={dropShadow.opacity} oninput={(e) => dropShadow = { ...dropShadow, opacity: parseInt((e.target as HTMLInputElement).value) }} />
-              </div>
-            </div>
-          {/if}
+            {/each}
+          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -294,7 +183,7 @@
   .modal-header h2 { font-size: 16px; font-weight: 600; }
   .close-btn { color: var(--text-muted); padding: 4px; display: flex; border-radius: var(--radius-sm); }
   .close-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
-  .modal-body { display: flex; min-height: 360px; }
+  .modal-body { display: flex; height: 400px; max-height: 60vh; }
   .styles-sidebar { width: 170px; border-right: 1px solid var(--border); padding: 8px 0; flex-shrink: 0; }
   .style-nav-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; font-size: 12px; color: var(--text-secondary); text-align: left; }
   .style-nav-item:hover { background: var(--bg-elevated); }
@@ -306,6 +195,7 @@
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label, .field-label { font-size: 11px; color: var(--text-secondary); }
   .field input[type="range"] { width: 100%; }
+  .field input[type="checkbox"] { width: 13px; height: 13px; accent-color: var(--accent); color-scheme: dark; }
   .field select { height: 26px; font-size: 12px; padding: 0 4px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-primary); }
   .modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
   .btn-cancel { padding: 6px 16px; border-radius: var(--radius-md); background: var(--bg-elevated); color: var(--text-secondary); font-size: 13px; }
