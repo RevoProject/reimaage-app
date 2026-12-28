@@ -42,6 +42,21 @@ const synonyms: Record<string, string> = {
   'duplicate-layer': 'copy layer powiel warstwa',
   'delete-layer': 'remove layer usuń warstwa',
   'merge-down': 'scal warstwy',
+  'layer-via-copy': 'duplicate new layer from selection nowa warstwa kopia zaznaczenia',
+  'group': 'folder grupa grupuj warstwy',
+  'ungroup': 'folder rozgrupuj warstwy',
+  'clipping-mask': 'clip maska przycinająca przytnij do warstwy',
+  'rasterize': 'convert text pixels rasteryzuj tekst',
+  'edit-layer': 'change text adjustment edytuj tekst warstwę korektę',
+  'layer-up': 'move layer order warstwa wyżej do góry',
+  'layer-down': 'move layer order warstwa niżej w dół',
+  'fill-fg': 'paint wypełnij kolorem pierwszoplanowym',
+  'fill-bg': 'paint wypełnij kolorem tła',
+  'swap-colors': 'exchange zamień kolory',
+  'default-colors': 'black white reset domyślne kolory czarny biały',
+  'free-transform': 'scale resize rotate skaluj obróć przekształć transformacja',
+  'sepia': 'old photo brown stare zdjęcie',
+  'vintage': 'retro old photo film stare zdjęcie',
   'flatten': 'merge all spłaszcz obraz',
   'mask-from-selection': 'maska z zaznaczenia',
   'mask-reveal-all': 'maska pokaż',
@@ -78,7 +93,10 @@ const synonyms: Record<string, string> = {
   'about': 'version license o programie',
   'tool:move': 'przesuń',
   'tool:marquee': 'select rectangle ellipse zaznacz prostokąt',
-  'tool:lasso': 'select freehand zaznacz',
+  'tool:lasso': 'select freehand polygonal zaznacz wielokątne',
+  'tool:healing': 'retouch repair spot blemish pędzel korygujący napraw skazę retusz',
+  'tool:gradient': 'fill blend przejście tonalne',
+  'tool:bucket': 'fill color wiadro wypełnij kolorem',
   'tool:magic-wand': 'select color różdżka',
   'tool:crop': 'trim kadruj przytnij',
   'tool:eyedropper': 'pick color pipeta kroplomierz',
@@ -108,10 +126,13 @@ export function searchCommands(commands: Command[], query: string): Command[] {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   if (terms.length === 0) return commands;
 
+  // New adjustment layers are found under the same words as the adjustments themselves.
+  const wordsFor = (id: string) => synonyms[id] ?? synonyms[id.replace('new-adjustment:', '')] ?? '';
+
   return commands
     .map((command, order) => {
       const label = normalize(command.label);
-      const extra = normalize(`${command.group} ${synonyms[command.id] ?? ''}`);
+      const extra = normalize(`${command.group} ${wordsFor(command.id)}`);
       const scores = terms.map(term => score(term, label, extra));
       return { command, order, total: scores.includes(0) ? 0 : scores.reduce((a, b) => a + b, 0) };
     })

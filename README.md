@@ -17,22 +17,24 @@ SPDX identifier: `EUPL-1.2`
 ## Features
 
 - Per-layer independent pixel editing
-- Brush, Eraser, Clone Stamp, Text, and Shape tools
-- Rectangular, Elliptical, Lasso, and Magic Wand selections
-- Selection Add, Subtract, Intersect operations
+- Brush, Eraser, Clone Stamp (aligned or not), Healing Brush, Gradient, Paint Bucket, and Shape tools
+- Text that stays editable after rotating, scaling and saving
+- Layer groups, adjustment layers, clipping masks, selecting several layers at once
+- Rectangular, Elliptical, Freehand and Polygonal Lasso, and Magic Wand (tolerance, contiguous, all layers) selections
+- Selection Add, Subtract, Intersect operations, also with `Shift` and `Alt`; dragging inside a selection moves its outline
 - Layer masks with Reveal/Hide painting modes
 - Non-destructive adjustments: Brightness, Contrast, Saturation, Hue, Exposure, Vibrance, Levels, Curves, Color Balance, Photo Filter, Channel Mixer, B&W, Invert
-- Filters: Gaussian Blur, Unsharp Mask, Clarity, Reduce Noise, Twirl, Pixelate
+- Filters: Gaussian Blur, Unsharp Mask, Clarity, Reduce Noise, Twirl, Pixelate, Sepia, Vintage
 - Remove Background by color, for plain backgrounds (starts from the image corners; not AI)
-- Layer styles: strokes, shadows, glows, overlays, bevel; round corners
+- Layer styles: strokes, shadows, glows, color overlay; round corners
 - 16 blend modes per layer
-- Clip/Copy/Paste workflow
+- Cut, Copy and Paste, also of pictures from and to other programs
 - Transform controls (move, resize, rotate)
 - Crop tool with aspect ratio presets
 - Undo/Redo with named steps (40 steps, 256 MB)
 - Export PNG, JPEG (quality), WebP (quality)
 - Save/Open native `.reevimg` project format
-- Import and export layered PSD (pixels, masks, opacity, blend modes; text and styles become pixels)
+- Import and export layered PSD: groups, adjustment layers, clipping, masks, opacity, blend modes; styles are imported. Text becomes pixels. Anything else that cannot be imported is listed after opening
 - Project recovery via IndexedDB
 - Responsive desktop and mobile layouts
 - Touch-friendly mobile editor
@@ -47,13 +49,13 @@ SPDX identifier: `EUPL-1.2`
 | Layer | Technology |
 |-------|-----------|
 | Frontend | Svelte 5 + TypeScript + Vite |
-| Rendering | Canvas2D (inline), WebGL2 architecture (future) |
+| Rendering | Canvas2D; WebGL2 for color adjustments of large pictures |
 | Workers | Web Worker for filters and selections |
 | Persistence | IndexedDB (recovery, added images and fonts), localStorage (UI state) |
 | Icons | Lucide Svelte |
 | Build | Vite + Svelte plugin |
 | PSD | ag-psd, loaded on first use |
-| Testing | Vitest (unit), svelte-check (typecheck) |
+| Testing | Vitest (unit), Playwright (Chromium and Firefox), svelte-check (typecheck), GitHub Actions |
 
 ## Quick Start
 
@@ -68,11 +70,14 @@ pnpm dev              # → http://localhost:5173
 pnpm build            # → dist/
 pnpm check            # → typecheck
 pnpm test             # → unit tests
+pnpm exec playwright install chromium firefox   # once
+pnpm test:browser     # → scenarios in real browsers
 ```
 
 ## Project Structure
 
 ```
+├── e2e/                      # Browser scenarios
 ├── src/
 │   ├── components/
 │   │   ├── editor/           # CanvasWorkspace, LayerItem, ToolOptions, ColorPicker, ContextMenu
@@ -82,16 +87,14 @@ pnpm test             # → unit tests
 │   ├── stores/               # editor.svelte.ts (central state), ui.svelte.ts, modals.svelte.ts
 │   ├── services/             # export, file I/O, keyboard shortcuts, image processing
 │   ├── lib/
-│   │   ├── rendering/        # Renderer abstraction (Canvas2D, WebGL2, WebGPU placeholders)
-│   │   ├── workers/          # Web Worker for selection operations
-│   │   ├── layers/           # Layer thumbnail generation
+│   │   ├── rendering/        # Compositing, color adjustments on the graphics card
+│   │   ├── workers/          # Web Worker for filters, color selection and healing
+│   │   ├── layers/           # Layer groups and thumbnails
 │   │   └── persistence/      # IndexedDB project recovery, autosave
 │   ├── data/                 # Menu definitions, sample layers, tools
 │   ├── types/                # TypeScript interfaces
 │   └── app.css               # Global dark theme styles
 ├── PLAN.md                   # Feature implementation roadmap
-├── FINAL_STATUS_REPORT.md    # v0.1.0 release status
-├── P9_IMPLEMENTATION_REPORT.md
 ├── LICENSE                   # EUPL-1.2
 └── README.md                 # This file
 ```
@@ -100,7 +103,7 @@ pnpm test             # → unit tests
 
 ### Per-Layer Editing Model
 
-Each raster layer owns an independent `HTMLCanvasElement` stored in `editor.layerCanvases` (a `Map<string, HTMLCanvasElement>`). All editing tools — Brush, Eraser, Text, Shape, Clone Stamp — write to the active layer's canvas. Canvas compositing iterates layers front-to-back with per-layer opacity, blend modes, masks, and adjustments.
+Each raster layer owns an independent `HTMLCanvasElement` stored in `editor.layerCanvases` (a `Map<string, HTMLCanvasElement>`). All painting tools write to the active layer's canvas. The list of layers is flat and goes from bottom to top; a layer in a group names its `parent`, and the group follows its contents (`src/lib/layers/layerTree.ts`). Text layers also keep their text, style and position, and their canvas is drawn from them. Compositing goes from bottom to top with per-layer opacity, blend modes, masks, and adjustments.
 
 ### Rendering Pipeline
 
@@ -110,7 +113,9 @@ drawLayers() in src/lib/rendering/composite.ts
   ├── For each visible layer (bottom → top):
   │   ├── Apply adjustments to the layer's pixels (src/lib/pixels.ts, cached)
   │   ├── Round corners, layer mask, fill and layer styles
+  │   ├── Clip the layers above that use this one as a clipping mask
   │   └── Apply blend mode (globalCompositeOperation)
+  ├── Adjustment layers change what has been drawn so far; groups draw their contents first
   └── Pixel grid overlay (at 800%+ zoom)
 ```
 
@@ -126,15 +131,9 @@ JSON-based format containing:
 - Per-layer pixel data (PNG data URLs)
 - Layer masks and adjustments
 
-## Rendering Backends
+## Graphics Card
 
-| Backend | Status | Capabilities |
-|---------|--------|-------------|
-| Canvas2D | Active (inline) | Full feature set — all blend modes, masks, adjustments, filters |
-| WebGL2 | Architecture only | Basic texture compositing — not connected to app rendering |
-| WebGPU | Placeholder | Architecture detection — no implementation |
-
-The application renders with the Canvas2D API in `src/lib/rendering/composite.ts`; the screen, export and thumbnails share that code. The renderer abstraction layer (`Canvas2DRenderer`, `WebGLRenderer`, `WebGPURenderer`) exists as infrastructure for future GPU acceleration but is not currently used by the rendering pipeline.
+Color adjustments of pictures above 2 megapixels use WebGL2 on screen (`src/lib/rendering/adjust.ts`). The formulas exist only once, in `src/lib/pixels.ts`: they fill a color table that the graphics card applies. Export always uses the exact calculation, and so does the screen when there is no graphics card.
 
 ## Tools
 
@@ -142,14 +141,17 @@ The application renders with the Canvas2D API in `src/lib/rendering/composite.ts
 |------|----------|-------------|
 | Move | V | Move layers on canvas |
 | Marquee | M | Rectangular selection |
-| Lasso | L | Freehand selection |
-| Magic Wand | W | Flood-fill color selection |
+| Lasso | L | Freehand or polygonal selection (`Enter` or double-click closes, `Esc` cancels) |
+| Magic Wand | W | Selects similar colors |
 | Crop | C | Crop canvas area |
 | Eyedropper | I | Pick foreground color |
 | Brush | B | Paint with foreground color |
 | Eraser | E | Erase layer pixels |
 | Clone Stamp | S | `Alt`+click sets the source, then paint |
-| Text | T | Add text to layer |
+| Healing Brush | J | Like Clone Stamp, but adapts to the color and light of the painted place |
+| Gradient | G | Linear or radial; on a mask it fades the layer |
+| Paint Bucket | K | Fills an area of similar color |
+| Text | T | Add text, or click existing text to edit it |
 | Shape | U | Draw rectangle, ellipse, or line |
 | Hand | H | Pan canvas |
 | Zoom | Z | Zoom in/out |
@@ -169,15 +171,30 @@ The application renders with the Canvas2D API in `src/lib/rendering/composite.ts
 | Arrows | Nudge layer (`Shift`: 10 px) |
 | `Ctrl/Cmd + O` | Open Image |
 | `Ctrl/Cmd + S` | Save Project |
-| `Ctrl/Cmd + E` | Export |
-| `Ctrl/Cmd + N` | New Project |
+| `Ctrl/Cmd + Alt + Shift + S` | Export |
+| `Ctrl/Cmd + N` | New Project (*) |
+| `Ctrl/Cmd + T` | Free Transform (*) |
+| `Ctrl/Cmd + J` | Layer via Copy |
+| `Ctrl/Cmd + G` / `Shift + G` | Group / ungroup layers |
+| `Ctrl/Cmd + Alt + G` | Clipping mask |
+| `Ctrl/Cmd + E` / `Shift + E` | Merge down / flatten |
+| `Ctrl/Cmd + ]` / `[` | Bring forward / send backward |
+| `Ctrl/Cmd + L` / `M` / `U` / `B` / `I` | Levels / Curves / Hue / Color Balance / Invert |
+| `Ctrl/Cmd + Shift + I` | Invert selection |
+| `Alt` / `Ctrl + Delete` | Fill with foreground / background color |
+| `X` / `D` | Swap / reset colors |
+| `1`–`9`, `0` | Opacity of the painting tool or layer |
+| `Alt` + drag | Move a copy of the layer |
 | `Ctrl/Cmd + K` | Search functions |
 | `Ctrl/Cmd + 0` | Fit to Screen |
 | `Ctrl/Cmd + 1` | Zoom 100% |
 | `Ctrl/Cmd + =` | Zoom In |
 | `Ctrl/Cmd + -` | Zoom Out |
 | `[` / `]` | Brush size decrease / increase |
+| `Shift + [` / `]` | Softer / harder brush |
 | Hold `Space` | Temporary Hand tool |
+
+(*) Browsers keep these keys for themselves in a normal tab. They work when ReImaage is installed as an app.
 
 ## Export Formats
 

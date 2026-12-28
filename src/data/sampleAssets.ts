@@ -1,4 +1,6 @@
-export const adjustmentItems = [
+import type { AdjustmentItem } from '../types/editor';
+
+export const adjustmentItems: AdjustmentItem[] = [
   { id: 'brightness', label: 'Brightness', icon: 'Sun' },
   { id: 'levels', label: 'Levels', icon: 'BarChart3' },
   { id: 'curves', label: 'Curves', icon: 'TrendingUp' },

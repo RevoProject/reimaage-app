@@ -57,7 +57,7 @@
     <div class="stroke-preview">
       <svg width="100%" height="40" viewBox="0 0 220 40" preserveAspectRatio="none">
         <defs>
-          <filter id="stroke-blur">
+          <filter id="stroke-blur" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40">
             <feGaussianBlur stdDeviation={getBlur(editor.toolOptions.brush.hardness) * 0.5} />
           </filter>
         </defs>

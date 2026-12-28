@@ -1,8 +1,11 @@
 import type {
-  Adjustments, BlendMode, Bounds, CanvasState, HistoryEntry, Layer, LayerStyles, ProjectData, SavedPath, SelectionState, ToolId,
+  Adjustments, BlendMode, Bounds, CanvasState, HistoryEntry, Layer, LayerStyles, ProjectData, SavedPath, SelectionState, TextData, ToolId,
 } from '../types/editor';
 import { clamp } from '../lib/utils';
 import { defaultAdjustments } from '../lib/pixels';
+import { sampleLayers } from '../data/sampleLayers';
+import { ancestorsOf, arrange, childrenOf, isShown, outermost, panelRows, place, withContents } from '../lib/layers/layerTree';
+import { renderText, textMatrix } from '../lib/text';
 import {
   blurredShape, cloneCanvas, contentBounds, dilate, drawLayers, erode, inverted, makeCanvas, shiftMask, touchCanvas, transformed,
   type LayerPreview,
@@ -16,6 +19,8 @@ const HISTORY_BUDGET = 256 * 1024 * 1024;
 const ZOOM_STEPS = [1, 2, 3, 5, 8, 12, 16, 25, 33, 50, 67, 100, 150, 200, 300, 400, 500, 600, 800, 1200, 1600, 2400, 3200];
 const NO_SELECTION: SelectionState = { type: null, mask: null, bounds: null, points: [] };
 
+type SelectionMode = 'replace' | 'add' | 'subtract' | 'intersect';
+
 const canvasBytes = (c: HTMLCanvasElement) => c.width * c.height * 4;
 const newId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -24,6 +29,9 @@ function makeLayer(id: string, name: string, extra: Partial<Layer> = {}): Layer 
     id, name, visible: true, locked: false, opacity: 100, blendMode: 'Normal', type: 'image', cornerRadius: 0, x: 0, y: 0, ...extra,
   };
 }
+
+/** Name a text layer gets as long as nobody renames it. */
+const textName = (content: string) => content.trim().split('\n')[0].slice(0, 24) || 'Text';
 
 /** Older files store masks as black and white pictures, newer ones as alpha. Both become alpha. */
 async function decodeMask(url: string, w: number, h: number): Promise<HTMLCanvasElement> {
@@ -43,9 +51,11 @@ async function decodeMask(url: string, w: number, h: number): Promise<HTMLCanvas
 function createEditorState() {
   let activeTool = $state<ToolId>('move');
   // Raw state: these values are always replaced as a whole, never changed in place.
-  let layers = $state.raw<Layer[]>([makeLayer('background', 'Background', { locked: true })]);
+  let layers = $state.raw<Layer[]>(sampleLayers);
   let layerCanvases = $state.raw<Map<string, HTMLCanvasElement>>(new Map([['background', makeCanvas(1280, 720)]]));
   let activeLayerId = $state('background');
+  /** Layers picked together with Ctrl or Shift. Counts only while the active layer is one of them. */
+  let selectedLayerIds = $state.raw<string[]>([]);
   let canvas = $state.raw<CanvasState>({
     zoom: 33.3, panX: 0, panY: 0, fitToScreen: true, width: 1280, height: 720, background: '#ffffff',
   });
@@ -63,16 +73,27 @@ function createEditorState() {
   let cropActive = $state(false);
   let cropRect = $state.raw({ x: 0, y: 0, w: 0, h: 0 });
   let selection = $state.raw<SelectionState>(NO_SELECTION);
-  let selectionMode = $state<'replace' | 'add' | 'subtract' | 'intersect'>('replace');
+  let selectionMode = $state<SelectionMode>('replace');
+  /** Mode held with Shift or Alt during one gesture. */
+  let heldSelectionMode: SelectionMode | null = null;
   let paths = $state.raw<SavedPath[]>([]);
   let cloneSource = $state.raw<{ x: number; y: number } | null>(null);
   let clipboard = $state.raw<{ canvas: HTMLCanvasElement; x: number; y: number } | null>(null);
   let editingMaskLayerId = $state<string | null>(null);
   let maskEditMode = $state<'reveal' | 'hide'>('reveal');
   let layerPreview = $state.raw<LayerPreview | null>(null);
+  /** Text layer replaced by the editing field while its text is being changed. */
+  let hiddenLayerId = $state<string | null>(null);
+  /** Text layer whose editing field should open. */
+  let textRequest = $state<string | null>(null);
   let loadedFonts = $state<string[]>([]);
   let toolOptions = $state<Record<string, any>>({
     text: { fontFamily: 'Inter', fontSize: 32, fontWeight: '400', color: '#ffffff', strokeColor: '#000000', strokeWidth: 0, italic: false, underline: false, vertical: false },
+    lasso: { style: 'freehand' },
+    clone: { aligned: true },
+    'magic-wand': { tolerance: 32, contiguous: true, sampleAll: true },
+    bucket: { tolerance: 32, contiguous: true, sampleAll: true, opacity: 100 },
+    gradient: { type: 'linear', fill: 'fg-bg', opacity: 100 },
     shape: { fill: '#ffffff', stroke: '#000000', strokeWidth: 0, shapeType: 'rectangle' },
     brush: { size: 32, opacity: 100, flow: 80, hardness: 60 },
     eraser: { size: 32, opacity: 100, hardness: 60 },
@@ -87,6 +108,11 @@ function createEditorState() {
   const putCanvas = (id: string, c: HTMLCanvasElement) => {
     layerCanvases = new Map(layerCanvases).set(id, c);
   };
+
+  /** The selected layers, without those that are selected through their group anyway. */
+  const selectedLayers = () => outermost(layers, selectedLayerIds.includes(activeLayerId) ? selectedLayerIds : [activeLayerId]);
+  /** Everything an operation such as moving applies to. */
+  const targetIds = () => withContents(layers, selectedLayers().map(l => l.id)).map(l => l.id);
 
   // --- History -------------------------------------------------------------
 
@@ -108,6 +134,7 @@ function createEditorState() {
     if (resized) selection = NO_SELECTION;
     if (!findLayer(editingMaskLayerId ?? '')?.mask) editingMaskLayerId = null;
     layerPreview = null;
+    hiddenLayerId = null;
     contentVersion++;
   }
 
@@ -183,6 +210,7 @@ function createEditorState() {
     cloneSource = null;
     editingMaskLayerId = null;
     layerPreview = null;
+    hiddenLayerId = null;
     projectModified = false;
     clearTimeout(recoveryTimer);
     clearRecoveryData();
@@ -216,10 +244,11 @@ function createEditorState() {
   function paintableLayer(): Layer | null {
     const layer = findLayer(activeLayerId);
     if (!layer) return null;
-    if (!layer.visible) {
-      ui.notify('This layer is hidden. Show it to edit it.', 'info');
-      return null;
-    }
+    const problem = !isShown(layers, layer) ? 'This layer is hidden. Show it to edit it.'
+      : layer.type === 'group' ? 'Select a layer inside the group to edit it.'
+      : layer.type === 'adjustment' ? 'An adjustment layer has no pixels. Select another layer, or edit its mask.'
+      : layer.text ? 'This is a text layer. Use Layer › Rasterize Layer to paint on it.' : null;
+    if (problem) { ui.notify(problem, 'info'); return null; }
     return layer;
   }
 
@@ -234,32 +263,62 @@ function createEditorState() {
     return true;
   }
 
-  function insertLayer(layer: Layer, c: HTMLCanvasElement, label: string) {
-    pushHistory(label);
-    putCanvas(layer.id, c);
-    const at = layers.findIndex(l => l.id === activeLayerId);
-    layers = [...layers.slice(0, at + 1), layer, ...layers.slice(at + 1)];
+  /** Puts the layer above the active one, or on top inside the active group. */
+  function insertLayer(layer: Layer, c: HTMLCanvasElement | null, label: string | null) {
+    if (label) pushHistory(label);
+    if (c) putCanvas(layer.id, c);
+    const active = findLayer(activeLayerId);
+    const inside = active?.type === 'group' && !active.collapsed;
+    const parent = inside ? active.id : active?.parent;
+    const siblings = childrenOf(layers, parent);
+    const at = inside ? siblings.length : siblings.findIndex(l => l.id === activeLayerId) + 1;
+    // Between a layer and those clipped to it, the new one joins them.
+    layers = place([...layers, { ...layer, clipped: siblings[at]?.clipped }], layer.id, parent, at);
     activeLayerId = layer.id;
     editingMaskLayerId = null;
   }
 
   /**
-   * Places a layer, together with its mask, relative to where it was in the given state.
+   * Places layers, together with their masks, relative to where they were in the given state.
    * Makes no history step; the caller commits one.
    */
-  function moveLayerFrom(before: HistoryEntry, id: string, dx: number, dy: number) {
-    const layer = before.layers.find(l => l.id === id);
-    if (!layer) return;
+  function moveLayersFrom(before: HistoryEntry, ids: string[], dx: number, dy: number) {
     dx = Math.round(dx);
     dy = Math.round(dy);
-    const mask = layer.mask?.canvas ? { ...layer.mask, canvas: shiftMask(layer.mask.canvas, dx, dy) } : layer.mask;
-    patchLayer(id, { x: layer.x + dx, y: layer.y + dy, mask });
+    const old = new Map(before.layers.map(l => [l.id, l]));
+    layers = layers.map(l => {
+      const from = old.get(l.id);
+      if (!from || !ids.includes(l.id)) return l;
+      return {
+        ...l, x: from.x + dx, y: from.y + dy,
+        mask: from.mask?.canvas ? { ...from.mask, canvas: shiftMask(from.mask.canvas, dx, dy) } : from.mask,
+      };
+    });
   }
 
-  function lockedNotice(id: string): boolean {
-    if (!findLayer(id)?.locked) return false;
-    ui.notify('This layer is locked. Click its lock icon to unlock it.', 'info');
+  /** Explains why locked layers stay as they are. */
+  function lockedNotice(ids: string[]): boolean {
+    const locked = layers.find(l => ids.includes(l.id) && (l.locked || ancestorsOf(layers, l).some(a => a.locked)));
+    if (!locked) return false;
+    ui.notify(ids.length > 1 ? `"${locked.name}" is locked. Click its lock icon to unlock it.` : 'This layer is locked. Click its lock icon to unlock it.', 'info');
     return true;
+  }
+
+  /** One picture of a group or of other layers taken together. */
+  function mergedCanvas(list: Layer[]): HTMLCanvasElement {
+    const c = makeCanvas(canvas.width, canvas.height);
+    drawLayers(c.getContext('2d')!, list, layerCanvases, canvas.width, canvas.height);
+    return c;
+  }
+
+  /** Replaces a layer, with everything inside it, by a plain picture. */
+  function replaceWithPixels(id: string, layer: Layer, c: HTMLCanvasElement, alsoRemove: string[] = []) {
+    const gone = new Set([...withContents(layers, [id]).map(l => l.id), ...alsoRemove]);
+    layers = layers.flatMap(l => (l.id === id ? [layer] : gone.has(l.id) ? [] : [l]));
+    const next = new Map([...layerCanvases].filter(([key]) => !gone.has(key)));
+    layerCanvases = next.set(layer.id, c);
+    activeLayerId = layer.id;
+    editingMaskLayerId = null;
   }
 
   // --- Whole document geometry ----------------------------------------------
@@ -276,13 +335,21 @@ function createEditorState() {
       ctx.drawImage(src, x, y);
       return c;
     };
+    const probe = makeCanvas(1, 1).getContext('2d')!;
+    transform(probe);
+    const matrix = probe.getTransform();
     const next = new Map<string, HTMLCanvasElement>();
+    const placed = new Map<string, Partial<Layer>>();
     for (const l of layers) {
       const src = layerCanvases.get(l.id);
-      if (src) next.set(l.id, map(src, l.x, l.y));
+      if (!src) continue;
+      // Text is drawn again, so it stays sharp and editable.
+      const drawn = l.text && renderText(l.text, matrix.multiply(textMatrix(l, l.text)));
+      next.set(l.id, drawn ? drawn.canvas : map(src, l.x, l.y));
+      if (drawn) placed.set(l.id, { x: drawn.x, y: drawn.y, text: drawn.text });
     }
     layerCanvases = next;
-    layers = layers.map(l => ({ ...l, x: 0, y: 0, mask: l.mask?.canvas ? { ...l.mask, canvas: map(l.mask.canvas, 0, 0) } : l.mask }));
+    layers = layers.map(l => ({ ...l, x: 0, y: 0, ...placed.get(l.id), mask: l.mask?.canvas ? { ...l.mask, canvas: map(l.mask.canvas, 0, 0) } : l.mask }));
     paths = paths.map(p => ({ ...p, mask: map(p.mask, 0, 0) }));
     canvas = { ...canvas, width, height };
     selection = NO_SELECTION;
@@ -300,15 +367,16 @@ function createEditorState() {
 
   function applySelection(type: Exclude<SelectionState['type'], null>, mask: HTMLCanvasElement, points: { x: number; y: number }[] = []) {
     const current = selection.mask;
-    if (selectionMode === 'replace' || !current) {
-      if (selectionMode === 'subtract' || selectionMode === 'intersect') return;
+    const mode = heldSelectionMode ?? selectionMode;
+    if (mode === 'replace' || !current) {
+      if (mode === 'subtract' || mode === 'intersect') return;
       const bounds = contentBounds(mask);
       selection = bounds ? { type, mask, bounds, points } : NO_SELECTION;
       return;
     }
     const c = cloneCanvas(current);
     const ctx = c.getContext('2d')!;
-    ctx.globalCompositeOperation = selectionMode === 'add' ? 'source-over' : selectionMode === 'subtract' ? 'destination-out' : 'destination-in';
+    ctx.globalCompositeOperation = mode === 'add' ? 'source-over' : mode === 'subtract' ? 'destination-out' : 'destination-in';
     ctx.drawImage(mask, 0, 0);
     setMaskSelection(c);
   }
@@ -351,7 +419,7 @@ function createEditorState() {
     }
     const now = new Date().toISOString();
     return {
-      metadata: { name: projectName, version: '1.1', created: now, modified: now },
+      metadata: { name: projectName, version: '1.2', created: now, modified: now },
       canvas: { width: canvas.width, height: canvas.height, background: canvas.background },
       layers: layers.map(l => ({
         ...l, mask: l.mask?.canvas ? { enabled: l.mask.enabled, imageData: l.mask.canvas.toDataURL('image/png') } : undefined,
@@ -361,11 +429,21 @@ function createEditorState() {
     };
   }
 
-  function contentRect(id: string): Bounds | null {
-    const layer = findLayer(id);
-    const c = layerCanvases.get(id);
-    const b = layer && c && contentBounds(c);
-    return b ? { ...b, x: b.x + layer.x, y: b.y + layer.y } : null;
+  /** Smallest rectangle around the visible pixels of the given layers and their contents. */
+  function contentRect(...ids: string[]): Bounds | null {
+    let box: Bounds | null = null;
+    for (const l of withContents(layers, ids)) {
+      const c = layerCanvases.get(l.id);
+      const b = c && contentBounds(c);
+      if (!b) continue;
+      const x = b.x + l.x, y = b.y + l.y;
+      if (!box) { box = { x, y, width: b.width, height: b.height }; continue; }
+      const left = Math.min(box.x, x), top = Math.min(box.y, y);
+      box = {
+        x: left, y: top, width: Math.max(box.x + box.width, x + b.width) - left, height: Math.max(box.y + box.height, y + b.height) - top,
+      };
+    }
+    return box;
   }
 
   return {
@@ -375,6 +453,10 @@ function createEditorState() {
     set layers(v: Layer[]) { layers = v; },
     get activeLayerId() { return activeLayerId; },
     set activeLayerId(v: string) { activeLayerId = v; },
+    get selectedIds() { return selectedLayers().map(l => l.id); },
+    get targetIds() { return targetIds(); },
+    get layerRows() { return panelRows(layers); },
+    isShown(layer: Layer) { return isShown(layers, layer); },
     get activeLayer() { return findLayer(activeLayerId); },
     get canvas() { return canvas; },
     set canvas(v: CanvasState) { canvas = v; },
@@ -391,6 +473,10 @@ function createEditorState() {
     get mainCanvas() { return mainCanvas; },
     set mainCanvas(v: HTMLCanvasElement | null) { mainCanvas = v; },
     get contentVersion() { return contentVersion; },
+    /** For pixels that change after their history step was made. */
+    contentChanged() { contentVersion++; },
+    /** False when the last copy may be older than what other programs have put on the clipboard. */
+    clipboardFresh: false,
     get fgColor() { return fgColor; },
     set fgColor(v: string) { fgColor = v; },
     get bgColor() { return bgColor; },
@@ -401,7 +487,9 @@ function createEditorState() {
     set cropRect(v: { x: number; y: number; w: number; h: number }) { cropRect = v; },
     get selection() { return selection; },
     get selectionMode() { return selectionMode; },
-    set selectionMode(v: 'replace' | 'add' | 'subtract' | 'intersect') { selectionMode = v; },
+    set selectionMode(v: SelectionMode) { selectionMode = v; },
+    get effectiveSelectionMode() { return heldSelectionMode ?? selectionMode; },
+    holdSelectionMode(v: SelectionMode | null) { heldSelectionMode = v; },
     get paths() { return paths; },
     get editingMaskLayerId() { return editingMaskLayerId; },
     get maskEditMode() { return maskEditMode; },
@@ -409,6 +497,10 @@ function createEditorState() {
     get layerCanvases() { return layerCanvases; },
     get layerPreview() { return layerPreview; },
     set layerPreview(v: LayerPreview | null) { layerPreview = v; },
+    get textRequest() { return textRequest; },
+    set textRequest(v: string | null) { textRequest = v; },
+    get hiddenLayerId() { return hiddenLayerId; },
+    set hiddenLayerId(v: string | null) { hiddenLayerId = v; },
     get cloneSource() { return cloneSource; },
     set cloneSource(v: { x: number; y: number } | null) { cloneSource = v; },
     get toolOptions() { return toolOptions; },
@@ -485,9 +577,29 @@ function createEditorState() {
     setLayerCanvas(layerId: string, c: HTMLCanvasElement) { putCanvas(layerId, c); },
 
     // --- Layers
-    selectLayer(id: string) {
+    selectLayer(id: string, extend?: 'toggle' | 'range') {
       if (id !== activeLayerId) editingMaskLayerId = null;
+      const current = selectedLayers().map(l => l.id);
+      if (extend === 'range') {
+        const rows = panelRows(layers).map(r => r.layer.id);
+        const [from, to] = [rows.indexOf(activeLayerId), rows.indexOf(id)].sort((a, b) => a - b);
+        selectedLayerIds = rows.slice(Math.max(0, from), to + 1);
+        // The starting point stays, so that the range can be changed with another click.
+        if (selectedLayerIds.includes(activeLayerId)) return;
+      } else if (extend === 'toggle') {
+        const rest = current.filter(other => other !== id);
+        if (rest.length < current.length && rest.length > 0) {
+          selectedLayerIds = rest;
+          if (id === activeLayerId) activeLayerId = rest[rest.length - 1];
+          return;
+        }
+        selectedLayerIds = [...rest, id];
+      } else {
+        selectedLayerIds = [];
+      }
       activeLayerId = id;
+      const text = findLayer(id)?.text;
+      if (text) toolOptions = { ...toolOptions, text: { ...text.style } };
     },
     addLayer() {
       insertLayer(makeLayer(newId('layer'), `Layer ${layers.length + 1}`), makeCanvas(canvas.width, canvas.height), 'Add Layer');
@@ -513,24 +625,38 @@ function createEditorState() {
     },
     duplicateLayer(id: string) {
       const src = findLayer(id);
-      const c = layerCanvases.get(id);
-      if (!src || !c) return;
-      activeLayerId = id;
+      if (!src) return;
+      pushHistory('Duplicate Layer');
+      const tree = withContents(layers, [id]);
+      const ids = new Map(tree.map(l => [l.id, newId('copy')]));
       // Pixels can be shared: every edit makes its own copy first.
-      insertLayer({ ...src, id: newId('copy'), name: `${src.name} copy`, locked: false }, c, 'Duplicate Layer');
+      const canvases = new Map(layerCanvases);
+      const copies = tree.map(l => {
+        const c = layerCanvases.get(l.id);
+        if (c) canvases.set(ids.get(l.id)!, c);
+        return l.id === id
+          ? { ...l, id: ids.get(l.id)!, name: `${l.name} copy`, locked: false }
+          : { ...l, id: ids.get(l.id)!, parent: ids.get(l.parent!) };
+      });
+      layerCanvases = canvases;
+      const at = childrenOf(layers, src.parent).findIndex(l => l.id === id) + 1;
+      layers = place([...layers, ...copies], ids.get(id)!, src.parent, at);
+      activeLayerId = ids.get(id)!;
+      editingMaskLayerId = null;
     },
+    /** Deletes the layer, or all selected ones when it belongs to the selection. */
     deleteLayer(id: string) {
-      if (layers.length <= 1) { ui.notify('A project needs at least one layer.', 'info'); return; }
-      if (lockedNotice(id)) return;
-      const at = layers.findIndex(l => l.id === id);
-      if (at < 0) return;
+      const picked = selectedLayers().map(l => l.id);
+      const gone = new Set(withContents(layers, picked.includes(id) ? picked : [id]).map(l => l.id));
+      if (gone.size === 0) return;
+      if (gone.size >= layers.length) { ui.notify('A project needs at least one layer.', 'info'); return; }
+      if (lockedNotice([...gone])) return;
       pushHistory('Delete Layer');
-      layers = layers.filter(l => l.id !== id);
-      if (activeLayerId === id) activeLayerId = layers[Math.max(0, at - 1)].id;
-      if (editingMaskLayerId === id) editingMaskLayerId = null;
-      const next = new Map(layerCanvases);
-      next.delete(id);
-      layerCanvases = next;
+      const at = layers.findIndex(l => gone.has(l.id));
+      layers = layers.filter(l => !gone.has(l.id));
+      if (gone.has(activeLayerId)) activeLayerId = layers[clamp(at - 1, 0, layers.length - 1)].id;
+      if (gone.has(editingMaskLayerId ?? '')) editingMaskLayerId = null;
+      layerCanvases = new Map([...layerCanvases].filter(([key]) => !gone.has(key)));
     },
     renameLayer(id: string, name: string) {
       pushHistory('Rename Layer');
@@ -544,90 +670,221 @@ function createEditorState() {
       pushHistory('Lock Layer');
       patchLayer(id, { locked: !findLayer(id)?.locked });
     },
-    moveLayerUp(id: string) { this.moveLayerTo(id, layers.findIndex(l => l.id === id) + 1); },
-    moveLayerDown(id: string) { this.moveLayerTo(id, layers.findIndex(l => l.id === id) - 1); },
-    moveLayerTo(id: string, index: number) {
-      const from = layers.findIndex(l => l.id === id);
-      if (from < 0 || index < 0 || index >= layers.length || index === from) return;
+    moveLayerUp(id: string) { this.stepLayer(id, 1); },
+    moveLayerDown(id: string) { this.stepLayer(id, -1); },
+    /** One place up or down among its neighbours; at the end of a group the layer leaves it. */
+    stepLayer(id: string, step: 1 | -1) {
+      const layer = findLayer(id);
+      if (!layer) return;
+      const index = childrenOf(layers, layer.parent).findIndex(l => l.id === id) + step;
+      const parent = findLayer(layer.parent ?? '');
+      if (index >= 0 && index < childrenOf(layers, layer.parent).length) this.placeLayer(id, layer.parent, index);
+      else if (parent) this.placeLayer(id, parent.parent, childrenOf(layers, parent.parent).findIndex(l => l.id === parent.id) + (step > 0 ? 1 : 0));
+    },
+    placeLayer(id: string, parent: string | undefined, index: number) {
+      const next = place(layers, id, parent, index);
+      if (next.every((l, i) => l.id === layers[i].id && l.parent === layers[i].parent)) return;
       pushHistory('Reorder Layers');
-      const next = layers.filter(l => l.id !== id);
-      next.splice(index, 0, layers[from]);
       layers = next;
     },
-    reorderLayer(dragId: string, dropTargetId: string, position: 'before' | 'after') {
-      if (dragId === dropTargetId || !findLayer(dragId)) return;
-      const rest = layers.filter(l => l.id !== dragId);
-      const target = rest.findIndex(l => l.id === dropTargetId);
-      if (target >= 0) this.moveLayerTo(dragId, target + (position === 'after' ? 1 : 0));
+    /** 'after' means above the target in the picture, 'inside' puts the layer on top of a group's contents. */
+    reorderLayer(dragId: string, targetId: string, position: 'before' | 'after' | 'inside') {
+      const target = findLayer(targetId);
+      if (dragId === targetId || !findLayer(dragId) || !target) return;
+      if (position === 'inside') { this.placeLayer(dragId, targetId, childrenOf(layers, targetId).filter(l => l.id !== dragId).length); return; }
+      const siblings = childrenOf(layers, target.parent).filter(l => l.id !== dragId);
+      this.placeLayer(dragId, target.parent, siblings.findIndex(l => l.id === targetId) + (position === 'after' ? 1 : 0));
     },
-    moveLayerFrom,
+    moveLayersFrom,
     nudgeLayer(dx: number, dy: number) {
-      if (lockedNotice(activeLayerId)) return;
-      const before = captureState('Move', `nudge:${activeLayerId}`);
-      moveLayerFrom(before, activeLayerId, dx, dy);
+      const ids = targetIds();
+      if (lockedNotice(ids)) return;
+      const before = captureState('Move', `nudge:${ids.join()}`);
+      moveLayersFrom(before, ids, dx, dy);
       commitHistory(before);
     },
     isLocked: lockedNotice,
+    /** Aligns the selected layers as one block with the document. */
     alignLayer(alignment: string) {
-      if (lockedNotice(activeLayerId)) return;
-      const layer = findLayer(activeLayerId);
-      const b = contentRect(activeLayerId);
-      if (!layer || !b) { ui.notify('This layer is empty.', 'info'); return; }
-      let { x, y } = layer;
+      const ids = targetIds();
+      if (lockedNotice(ids)) return;
+      const b = contentRect(...ids);
+      if (!b) { ui.notify('This layer is empty.', 'info'); return; }
+      let dx = 0, dy = 0;
       switch (alignment) {
-        case 'left': x -= b.x; break;
-        case 'center-h': x += (canvas.width - b.width) / 2 - b.x; break;
-        case 'right': x += canvas.width - b.width - b.x; break;
-        case 'top': y -= b.y; break;
-        case 'center-v': y += (canvas.height - b.height) / 2 - b.y; break;
-        case 'bottom': y += canvas.height - b.height - b.y; break;
+        case 'left': dx = -b.x; break;
+        case 'center-h': dx = (canvas.width - b.width) / 2 - b.x; break;
+        case 'right': dx = canvas.width - b.width - b.x; break;
+        case 'top': dy = -b.y; break;
+        case 'center-v': dy = (canvas.height - b.height) / 2 - b.y; break;
+        case 'bottom': dy = canvas.height - b.height - b.y; break;
       }
       const before = captureState('Align Layer');
-      moveLayerFrom(before, activeLayerId, x - layer.x, y - layer.y);
+      moveLayersFrom(before, ids, dx, dy);
       commitHistory(before);
     },
+
+    // --- Groups, clipping, adjustment layers
+    groupLayers() {
+      const picked = selectedLayers();
+      const top = picked[picked.length - 1];
+      if (!top) return;
+      pushHistory('Group Layers');
+      const count = layers.filter(l => l.type === 'group').length;
+      const group = makeLayer(newId('group'), `Group ${count + 1}`, { type: 'group', parent: top.parent });
+      const inside = new Set(picked.map(l => l.id));
+      layers = arrange(layers.flatMap(l => {
+        const moved = inside.has(l.id) ? { ...l, parent: group.id } : l;
+        return l.id === top.id ? [moved, group] : [moved];
+      }));
+      activeLayerId = group.id;
+      editingMaskLayerId = null;
+    },
+    ungroupLayers(id = activeLayerId) {
+      const layer = findLayer(id);
+      const group = layer?.type === 'group' ? layer : findLayer(layer?.parent ?? '');
+      if (!group) { ui.notify('This layer is not in a group.', 'info'); return; }
+      const children = childrenOf(layers, group.id);
+      if (children.length === 0 && layers.length === 1) return;
+      pushHistory('Ungroup Layers');
+      layers = arrange(layers.filter(l => l.id !== group.id).map(l => (l.parent === group.id ? { ...l, parent: group.parent } : l)));
+      if (activeLayerId === group.id) activeLayerId = (children[children.length - 1] ?? layers[layers.length - 1]).id;
+      editingMaskLayerId = null;
+    },
+    /** Folding is only a matter of display, so it makes no history step. */
+    toggleCollapsed(id: string) { patchLayer(id, { collapsed: !findLayer(id)?.collapsed }); },
+    toggleClipping(id = activeLayerId) {
+      const layer = findLayer(id);
+      if (!layer) return;
+      const siblings = childrenOf(layers, layer.parent);
+      const below = siblings[siblings.findIndex(l => l.id === id) - 1];
+      if (!layer.clipped && (!below || (below.type === 'adjustment' && !below.clipped))) {
+        ui.notify('A clipping mask needs a layer with pixels directly below.', 'info');
+        return;
+      }
+      pushHistory(layer.clipped ? 'Release Clipping Mask' : 'Clipping Mask');
+      patchLayer(id, { clipped: !layer.clipped });
+    },
+    /**
+     * Adds a layer that changes the colours of everything below it. A selection becomes its mask.
+     * Makes no history step; the caller commits one.
+     */
+    addAdjustmentLayer(kind: string, name: string) {
+      const count = layers.filter(l => l.adjustmentKind === kind).length;
+      const mask = selection.mask ? { enabled: true, canvas: selection.mask } : undefined;
+      insertLayer(makeLayer(newId('adjustment'), `${name} ${count + 1}`, { type: 'adjustment', adjustmentKind: kind, mask }), null, null);
+      selection = NO_SELECTION;
+    },
+
+    // --- Text
+    /** Adds a text layer, or draws an existing one again. Empty text removes the layer. */
+    setText(id: string | null, text: Omit<TextData, 'matrix'>, matrix: DOMMatrix, key?: string) {
+      const old = id === null ? undefined : findLayer(id);
+      if (!text.content.trim()) {
+        if (old && layers.length > 1) this.deleteLayer(old.id);
+        return;
+      }
+      let drawn;
+      try { drawn = renderText(text, matrix); } catch { ui.notify('The text would be too large.', 'error'); return; }
+      const patch = { x: drawn.x, y: drawn.y, text: drawn.text };
+      if (!old?.text) {
+        insertLayer(makeLayer(newId('text'), textName(text.content), patch), drawn.canvas, 'Text');
+        return;
+      }
+      pushHistory('Edit Text', key);
+      putCanvas(old.id, drawn.canvas);
+      patchLayer(old.id, { ...patch, name: old.name === textName(old.text.content) ? textName(text.content) : old.name });
+    },
+    /** Changes one property of the text tool and, when a text layer is active, of that layer. */
+    setTextStyle(key: string, value: any) {
+      this.updateToolOption('text', key, value);
+      const layer = findLayer(activeLayerId);
+      if (activeTool !== 'text' || !layer?.text || hiddenLayerId !== null || lockedNotice([layer.id])) return;
+      this.setText(layer.id, { ...layer.text, style: { ...layer.text.style, [key]: value } }, textMatrix(layer, layer.text), `text:${layer.id}:${key}`);
+    },
+    /** Turns text or a group into plain pixels. */
+    rasterizeLayer(id = activeLayerId) {
+      const layer = findLayer(id);
+      if (layer?.type === 'group') { this.mergeGroup(id); return; }
+      if (!layer?.text) { ui.notify('This layer already consists of pixels.', 'info'); return; }
+      pushHistory('Rasterize Layer');
+      patchLayer(id, { text: undefined });
+    },
+
     /** Makes the transformation shown by layerPreview permanent. */
     bakeLayerPreview(label: string) {
       if (!layerPreview) return;
-      const { layerId, matrix } = layerPreview;
+      const { layerIds, matrix } = layerPreview;
       layerPreview = null;
-      const layer = findLayer(layerId);
-      const src = layerCanvases.get(layerId);
-      if (!layer || !src) return;
-      // Size of the result, so that nothing outside the document is cut off.
-      const corners = [[0, 0], [src.width, 0], [0, src.height], [src.width, src.height]]
-        .map(([cx, cy]) => matrix.transformPoint({ x: layer.x + cx, y: layer.y + cy }));
-      const left = Math.floor(Math.min(...corners.map(p => p.x))), top = Math.floor(Math.min(...corners.map(p => p.y)));
-      const w = Math.ceil(Math.max(...corners.map(p => p.x))) - left, h = Math.ceil(Math.max(...corners.map(p => p.y))) - top;
-      try { validateDimensions(Math.max(1, w), Math.max(1, h)); } catch { ui.notify('The layer would be too large.', 'error'); return; }
-      const c = transformed(src, new DOMMatrix().translate(-left, -top).multiply(matrix), layer.x, layer.y, w, h);
-      const mask = layer.mask?.canvas
-        ? { ...layer.mask, canvas: transformed(layer.mask.canvas, matrix, 0, 0, canvas.width, canvas.height) } : layer.mask;
+      const canvases = new Map(layerCanvases);
+      const patches = new Map<string, Partial<Layer>>();
+      try {
+        for (const layer of layers.filter(l => layerIds.includes(l.id))) {
+          const patch: Partial<Layer> = {};
+          if (layer.mask?.canvas) patch.mask = { ...layer.mask, canvas: transformed(layer.mask.canvas, matrix, 0, 0, canvas.width, canvas.height) };
+          const src = layerCanvases.get(layer.id);
+          if (src && layer.text) {
+            const drawn = renderText(layer.text, matrix.multiply(textMatrix(layer, layer.text)));
+            canvases.set(layer.id, drawn.canvas);
+            Object.assign(patch, { x: drawn.x, y: drawn.y, text: drawn.text });
+          } else if (src) {
+            // Size of the result, so that nothing outside the document is cut off.
+            const corners = [[0, 0], [src.width, 0], [0, src.height], [src.width, src.height]]
+              .map(([cx, cy]) => matrix.transformPoint({ x: layer.x + cx, y: layer.y + cy }));
+            const left = Math.floor(Math.min(...corners.map(p => p.x))), top = Math.floor(Math.min(...corners.map(p => p.y)));
+            const w = Math.max(1, Math.ceil(Math.max(...corners.map(p => p.x))) - left), h = Math.max(1, Math.ceil(Math.max(...corners.map(p => p.y))) - top);
+            validateDimensions(w, h);
+            canvases.set(layer.id, transformed(src, new DOMMatrix().translate(-left, -top).multiply(matrix), layer.x, layer.y, w, h));
+            Object.assign(patch, { x: left, y: top });
+          }
+          patches.set(layer.id, patch);
+        }
+      } catch {
+        ui.notify('The layer would be too large.', 'error');
+        return;
+      }
       pushHistory(label);
-      putCanvas(layerId, c);
-      patchLayer(layerId, { x: left, y: top, mask });
+      layerCanvases = canvases;
+      layers = layers.map(l => ({ ...l, ...patches.get(l.id) }));
     },
+    mergeGroup(id: string) {
+      const group = findLayer(id);
+      if (group?.type !== 'group') return;
+      // Opacity, blend mode and clipping stay on the layer, everything else becomes pixels.
+      const c = mergedCanvas(withContents(layers, [id]).map(l => (l.id === id ? { ...l, visible: true, opacity: 100, blendMode: 'Normal', clipped: false } : l)));
+      pushHistory('Merge Group');
+      const { name, visible, locked, opacity, blendMode, parent, clipped } = group;
+      replaceWithPixels(id, makeLayer(id, name, { visible, locked, opacity, blendMode, parent, clipped }), c);
+    },
+    /** Merges the selected layers, the active group, or the active layer with the one below. */
     mergeDown() {
-      const at = layers.findIndex(l => l.id === activeLayerId);
-      if (at < 1) { ui.notify('There is no layer below to merge with.', 'info'); return; }
-      const lower = layers[at - 1];
-      if (!layers[at].visible || !lower.visible) { ui.notify('Show both layers before merging them.', 'info'); return; }
-      const c = makeCanvas(canvas.width, canvas.height);
-      drawLayers(c.getContext('2d')!, [lower, layers[at]], layerCanvases, canvas.width, canvas.height);
-      pushHistory('Merge Down');
-      const merged = makeLayer(lower.id, lower.name, { locked: lower.locked });
-      layers = [...layers.slice(0, at - 1), merged, ...layers.slice(at + 1)];
-      const next = new Map(layerCanvases).set(lower.id, c);
-      next.delete(activeLayerId);
-      layerCanvases = next;
-      activeLayerId = lower.id;
-      editingMaskLayerId = null;
+      const active = findLayer(activeLayerId);
+      if (!active) return;
+      const picked = selectedLayers();
+      if (picked.length === 1 && active.type === 'group') { this.mergeGroup(active.id); return; }
+      const siblings = childrenOf(layers, active.parent);
+      const below = siblings[siblings.findIndex(l => l.id === activeLayerId) - 1];
+      const parts = picked.length > 1 ? picked : below ? [below, active] : [];
+      if (parts.length === 0) { ui.notify('There is no layer below to merge with.', 'info'); return; }
+      if (!parts.every(l => isShown(layers, l))) { ui.notify('Show both layers before merging them.', 'info'); return; }
+      const lower = parts[0];
+      if (lower.type === 'adjustment') { ui.notify('An adjustment layer has no pixels to merge into.', 'info'); return; }
+      const c = mergedCanvas(withContents(layers, parts.map(l => l.id)));
+      pushHistory(picked.length > 1 ? 'Merge Layers' : 'Merge Down');
+      const removed = withContents(layers, parts.slice(1).map(l => l.id)).map(l => l.id);
+      replaceWithPixels(lower.id, makeLayer(lower.id, lower.name, { locked: lower.locked, parent: lower.parent, clipped: lower.clipped }), c, removed);
     },
     flattenImage() {
       const c = makeCanvas(canvas.width, canvas.height);
-      drawLayers(c.getContext('2d')!, layers, layerCanvases, canvas.width, canvas.height);
+      const ctx = c.getContext('2d')!;
+      // Blend modes and adjustment layers act on the document colour too, so it becomes part of the picture.
+      if (canvas.background !== 'transparent') {
+        ctx.fillStyle = canvas.background;
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+      drawLayers(ctx, layers, layerCanvases, canvas.width, canvas.height);
       pushHistory('Flatten Image');
-      layers = [makeLayer('background', 'Background', { locked: true })];
+      layers = sampleLayers;
       layerCanvases = new Map([['background', c]]);
       activeLayerId = 'background';
       editingMaskLayerId = null;
@@ -674,7 +931,7 @@ function createEditorState() {
       if (!findLayer(layerId)?.mask) return;
       activeLayerId = layerId;
       editingMaskLayerId = layerId;
-      if (activeTool !== 'eraser') activeTool = 'brush';
+      if (!['eraser', 'gradient', 'bucket'].includes(activeTool)) activeTool = 'brush';
     },
     stopMaskEditing() { editingMaskLayerId = null; },
     /** Private copy of the mask being edited, like editablePixels. */
@@ -693,6 +950,16 @@ function createEditorState() {
     selectPolygon(points: { x: number; y: number }[]) {
       applySelection('lasso', shapeMask(ctx => points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))), points);
     },
+    /** Moves the outline of the selection, not the pixels. */
+    moveSelectionFrom(from: SelectionState, dx: number, dy: number) {
+      if (!from.mask) return;
+      const mask = makeCanvas(canvas.width, canvas.height);
+      mask.getContext('2d')!.drawImage(from.mask, Math.round(dx), Math.round(dy));
+      const bounds = contentBounds(mask);
+      selection = bounds
+        ? { ...from, mask, bounds, points: from.points.map(p => ({ x: p.x + Math.round(dx), y: p.y + Math.round(dy) })) } : NO_SELECTION;
+    },
+    restoreSelection(v: SelectionState) { selection = v; },
     selectAll() {
       const mask = fullMask();
       selection = { type: 'rectangle', mask, bounds: { x: 0, y: 0, width: canvas.width, height: canvas.height }, points: [] };
@@ -721,11 +988,26 @@ function createEditorState() {
       paths = paths.filter(p => p.id !== id);
     },
 
+    /** Fills the selection, or the whole layer, with one colour. */
+    fillSelection(color: string, label = 'Fill') {
+      const mask = selection.mask;
+      editActivePixels(label, (ctx, ox, oy) => {
+        const paint = makeCanvas(canvas.width, canvas.height);
+        const p = paint.getContext('2d')!;
+        p.fillStyle = color;
+        p.fillRect(0, 0, paint.width, paint.height);
+        if (mask) { p.globalCompositeOperation = 'destination-in'; p.drawImage(mask, 0, 0); }
+        ctx.drawImage(paint, -ox, -oy);
+      });
+    },
+
     // --- Clipboard
+    get copiedCanvas() { return clipboard?.canvas; },
+    isOwnCopy(width: number, height: number) { return clipboard?.canvas.width === width && clipboard.canvas.height === height; },
     copySelection(): boolean {
       const layer = findLayer(activeLayerId);
       const src = layerCanvases.get(activeLayerId);
-      if (!layer || !src) return false;
+      if (!layer || !src) { ui.notify('Select a layer with pixels first.', 'info'); return false; }
       const b = selection.bounds ?? contentRect(activeLayerId);
       if (!b) { ui.notify('This layer is empty.', 'info'); return false; }
       const c = makeCanvas(b.width, b.height);
@@ -736,6 +1018,7 @@ function createEditorState() {
         ctx.drawImage(selection.mask, -b.x, -b.y);
       }
       clipboard = { canvas: c, x: b.x, y: b.y };
+      this.clipboardFresh = true;
       return true;
     },
     cutSelection() { if (this.copySelection()) this.clearSelection('Cut'); },
@@ -749,6 +1032,13 @@ function createEditorState() {
         ctx.drawImage(mask, -ox, -oy);
         ctx.globalCompositeOperation = 'source-over';
       });
+    },
+    /** Copies the selected pixels to a new layer, or the whole layer when nothing is selected. */
+    layerViaCopy() {
+      if (!selection.mask) { this.duplicateLayer(activeLayerId); return; }
+      const kept = clipboard;
+      if (this.copySelection()) this.pasteClipboard();
+      clipboard = kept;
     },
     pasteClipboard() {
       if (!clipboard) { ui.notify('Nothing has been copied yet.', 'info'); return; }
@@ -804,15 +1094,16 @@ function createEditorState() {
       validateDimensions(w, h);
       const c = makeCanvas(w, h);
       if (img) c.getContext('2d')!.drawImage(img, 0, 0, w, h);
-      this.loadLayers(name, w, h, bg, [{ layer: makeLayer('background', 'Background', { locked: true }), canvas: c }]);
+      this.loadLayers(name, w, h, bg, [{ layer: sampleLayers[0], canvas: c }]);
     },
     /** Replaces the whole document. Layers are listed bottom to top. */
-    loadLayers(name: string, w: number, h: number, bg: string, items: { layer: Layer; canvas: HTMLCanvasElement }[]) {
+    loadLayers(name: string, w: number, h: number, bg: string, items: { layer: Layer; canvas?: HTMLCanvasElement }[]) {
       projectName = name;
       canvas = { ...canvas, width: w, height: h, background: bg, fitToScreen: true, panX: 0, panY: 0 };
-      layers = items.map(i => i.layer);
-      layerCanvases = new Map(items.map(i => [i.layer.id, i.canvas]));
+      layers = arrange(items.map(i => i.layer));
+      layerCanvases = new Map(items.flatMap(i => (i.canvas ? [[i.layer.id, i.canvas] as const] : [])));
       activeLayerId = layers[layers.length - 1].id;
+      selectedLayerIds = [];
       resetDocumentState();
     },
     /** Decodes everything first, so a damaged file leaves the open project untouched. */
@@ -820,8 +1111,8 @@ function createEditorState() {
       const { width, height } = data.canvas;
       const items = await Promise.all(data.layers.map(async layer => {
         const url = data.layerPixelData?.[layer.id];
-        let c = makeCanvas(width, height);
-        if (url) {
+        let c = layer.type === 'group' || layer.type === 'adjustment' ? undefined : makeCanvas(width, height);
+        if (url && c) {
           const img = await loadImageFromUrl(url);
           c = makeCanvas(img.naturalWidth, img.naturalHeight);
           c.getContext('2d')!.drawImage(img, 0, 0);

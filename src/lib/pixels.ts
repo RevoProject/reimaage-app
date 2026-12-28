@@ -4,7 +4,7 @@
  */
 import type { Adjustments } from '../types/editor';
 
-export type FilterName = 'gaussian' | 'unsharp' | 'clarity' | 'noise' | 'twirl' | 'pixelate' | 'remove-background';
+export type FilterName = 'gaussian' | 'unsharp' | 'clarity' | 'noise' | 'twirl' | 'pixelate' | 'remove-background' | 'sepia' | 'vintage';
 export type FilterParams = Record<string, number>;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -289,6 +289,97 @@ export function floodFill(d: Uint8ClampedArray, w: number, h: number, starts: nu
   return selected;
 }
 
+/** Selects every pixel of a similar colour, wherever it is. */
+export function similarPixels(d: Uint8ClampedArray, w: number, h: number, start: number, tolerance: number): Uint8Array {
+  const selected = new Uint8Array(w * h);
+  const s = start * 4;
+  for (let p = 0, i = 0; p < selected.length; p++, i += 4) {
+    if (Math.abs(d[i] - d[s]) <= tolerance && Math.abs(d[i + 1] - d[s + 1]) <= tolerance &&
+        Math.abs(d[i + 2] - d[s + 2]) <= tolerance && Math.abs(d[i + 3] - d[s + 3]) <= tolerance) selected[p] = 255;
+  }
+  return selected;
+}
+
+/**
+ * Healing brush: keeps the texture of the source but takes colour and light from the surroundings of the
+ * painted place. The difference between both is known around the painted area and is spread smoothly across it.
+ * `mask` holds one byte per pixel, above 0 where the brush painted. All pictures have the same size.
+ */
+export function heal(target: Uint8ClampedArray, source: Uint8ClampedArray, mask: Uint8Array, w: number, h: number): Uint8ClampedArray {
+  const n = w * h;
+  const diff = new Float32Array(n * 3);
+  const known = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    if (mask[p] || !target[p * 4 + 3] || !source[p * 4 + 3]) continue;
+    known[p] = 1;
+    for (let c = 0; c < 3; c++) diff[p * 3 + c] = target[p * 4 + c] - source[p * 4 + c];
+  }
+  spread(diff, known, w, h);
+  const out = new Uint8ClampedArray(source);
+  for (let p = 0; p < n; p++) for (let c = 0; c < 3; c++) out[p * 4 + c] = source[p * 4 + c] + diff[p * 3 + c];
+  return out;
+}
+
+/** Fills the unknown values (weight 0) from the known ones: first on a half-size picture, then refined at full size. */
+function spread(values: Float32Array, known: Float32Array, w: number, h: number): void {
+  if (!known.includes(0) || !known.some(k => k > 0)) return;
+  if (w > 1 || h > 1) {
+    const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
+    const small = new Float32Array(hw * hh * 3), weight = new Float32Array(hw * hh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x, q = (y >> 1) * hw + (x >> 1);
+      if (!known[p]) continue;
+      weight[q]++;
+      for (let c = 0; c < 3; c++) small[q * 3 + c] += values[p * 3 + c];
+    }
+    for (let q = 0; q < weight.length; q++) if (weight[q]) for (let c = 0; c < 3; c++) small[q * 3 + c] /= weight[q];
+    spread(small, weight, hw, hh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (!known[p]) for (let c = 0; c < 3; c++) values[p * 3 + c] = small[((y >> 1) * hw + (x >> 1)) * 3 + c];
+    }
+  }
+  for (let round = 0; round < 24; round++) {
+    // Every unknown value moves to the average of its neighbours.
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (known[p]) continue;
+      const l = x > 0 ? p - 1 : p, r = x < w - 1 ? p + 1 : p, t = y > 0 ? p - w : p, b = y < h - 1 ? p + w : p;
+      for (let c = 0; c < 3; c++) values[p * 3 + c] = (values[l * 3 + c] + values[r * 3 + c] + values[t * 3 + c] + values[b * 3 + c]) / 4;
+    }
+  }
+}
+
+export function sepia(src: Uint8ClampedArray, strength: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  const k = strength / 100;
+  for (let i = 0; i < src.length; i += 4) {
+    const [r, g, b] = [src[i], src[i + 1], src[i + 2]];
+    out[i] = r + (Math.min(255, 0.393 * r + 0.769 * g + 0.189 * b) - r) * k;
+    out[i + 1] = g + (Math.min(255, 0.349 * r + 0.686 * g + 0.168 * b) - g) * k;
+    out[i + 2] = b + (Math.min(255, 0.272 * r + 0.534 * g + 0.131 * b) - b) * k;
+  }
+  return out;
+}
+
+/** Old print: faded blacks, weaker colours, warm light and darker corners. */
+export function vintage(src: Uint8ClampedArray, w: number, h: number, strength: number, vignette: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  const k = strength / 100, v = vignette / 100;
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) {
+      const l = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
+      const d = Math.hypot((x + 0.5) / w - 0.5, (y + 0.5) / h - 0.5) / Math.SQRT1_2;
+      const shade = 1 - v * 0.8 * d ** 3;
+      for (let c = 0; c < 3; c++) {
+        const faded = [38, 26, 30][c] + (l + (src[i + c] - l) * 0.65) * [0.86, 0.8, 0.66][c];
+        out[i + c] = (src[i + c] + (faded - src[i + c]) * k) * shade;
+      }
+    }
+  }
+  return out;
+}
+
 /** Clears the plain area around the subject, starting from the four corners. */
 export function removeBackground(src: Uint8ClampedArray, w: number, h: number, tolerance: number): Uint8ClampedArray {
   const background = floodFill(src, w, h, [0, w - 1, w * (h - 1), w * h - 1], tolerance);
@@ -306,6 +397,8 @@ export function runFilter(name: FilterName, d: Uint8ClampedArray, w: number, h: 
     case 'noise': return reduceNoise(d, w, h, p.strength);
     case 'twirl': return twirl(d, w, h, p.angle);
     case 'pixelate': return pixelate(d, w, h, Math.max(1, Math.round(p.size)));
+    case 'sepia': return sepia(d, p.strength);
+    case 'vintage': return vintage(d, w, h, p.strength, p.vignette);
     case 'remove-background': return removeBackground(d, w, h, p.tolerance);
   }
 }

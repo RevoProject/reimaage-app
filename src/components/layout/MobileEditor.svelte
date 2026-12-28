@@ -4,6 +4,7 @@
   import { modals } from '../../stores/modals.svelte';
   import { menuDefinitions } from '../../data/menuDefinitions';
   import { runAction } from '../../services/actions';
+  import ToolOptions from '../editor/ToolOptions.svelte';
   import ColorPicker from '../editor/ColorPicker.svelte';
   import CanvasWorkspace from '../editor/CanvasWorkspace.svelte';
   import MobileQuickActions from '../panels/MobileQuickActions.svelte';
@@ -11,7 +12,7 @@
   import {
     FolderOpen, Undo2, Redo2, Move, SquareDashedBottom, Lasso, WandSparkles, Crop, Pipette, Paintbrush, Eraser, Stamp, Type,
     Pentagon, Hand, ZoomIn, Eye, Plus, X, Download, Layers, Maximize2, ChevronRight, ChevronUp, ChevronDown,
-    MousePointer2, Info, Sun, Scissors, CopyPlus, Trash2, Edit3
+    MousePointer2, Info, Sun, Bandage, Blend, PaintBucket, FolderPlus, Scissors, CopyPlus, Trash2, Edit3
   } from '@lucide/svelte';
 
   let menuOpen = $state(false);
@@ -43,6 +44,9 @@
     { id: 'brush', icon: Paintbrush, label: 'Brush' },
     { id: 'eraser', icon: Eraser, label: 'Eraser' },
     { id: 'clone', icon: Stamp, label: 'Clone' },
+    { id: 'healing', icon: Bandage, label: 'Heal' },
+    { id: 'gradient', icon: Blend, label: 'Gradient' },
+    { id: 'bucket', icon: PaintBucket, label: 'Fill' },
     { id: 'text', icon: Type, label: 'Text' },
     { id: 'shape', icon: Pentagon, label: 'Shape' },
     { id: 'hand', icon: Hand, label: 'Hand' },
@@ -141,7 +145,7 @@
   </div>
 
   <!-- BRUSH BAR -->
-  {#if editor.activeTool === 'brush' || editor.activeTool === 'eraser' || editor.activeTool === 'clone'}
+  {#if editor.activeTool === 'brush' || editor.activeTool === 'eraser' || editor.activeTool === 'clone' || editor.activeTool === 'healing'}
     <div class="mobile-brush-bar">
       <div class="brush-sliders">
         <div class="slider-row">
@@ -167,10 +171,10 @@
         <div class="slider-row">
           <label for="m-text-size">Size</label>
           <input id="m-text-size" type="range" min="8" max="512" value={editor.toolOptions.text.fontSize}
-            oninput={(e) => editor.updateToolOption('text', 'fontSize', parseInt(e.currentTarget.value))} />
+            oninput={(e) => editor.setTextStyle('fontSize', parseInt(e.currentTarget.value))} />
           <span>{editor.toolOptions.text.fontSize}px</span>
         </div>
-        <div class="slider-row"><ColorPicker value={editor.toolOptions.text.color} label="Color" onchange={(v) => editor.updateToolOption('text', 'color', v)} /></div>
+        <div class="slider-row"><ColorPicker value={editor.toolOptions.text.color} label="Color" onchange={(v) => editor.setTextStyle('color', v)} /></div>
       </div>
     </div>
   {:else if editor.activeTool === 'shape'}
@@ -184,6 +188,10 @@
         </div>
       </div>
     </div>
+  {/if}
+
+  {#if ['marquee', 'lasso', 'magic-wand', 'bucket', 'gradient', 'crop'].includes(editor.activeTool)}
+    <div class="mobile-brush-bar tool-options"><ToolOptions modes={false} /></div>
   {/if}
 
   <!-- SELECTION MODE BAR -->
@@ -205,7 +213,7 @@
         <button class="drawer-close" onclick={closeLayers}><X size={16} /></button>
       </div>
       <div class="drawer-layers">
-        {#each [...editor.layers].reverse() as layer (layer.id)}
+        {#each editor.layerRows as { layer, depth } (layer.id)}
           <div
             class={['drawer-layer', { active: editor.activeLayerId === layer.id, dragging: mobileDragId === layer.id, 'drop-above': mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'before', 'drop-below': mobileDropTarget?.id === layer.id && mobileDropTarget?.pos === 'after' }]}
             onclick={() => { editor.selectLayer(layer.id); }}
@@ -237,6 +245,7 @@
             role="button"
             tabindex="0"
           >
+            {#if depth}<span style="width:{depth * 12}px"></span>{/if}
             <div class="drag-handle" onpointerdown={(e) => e.stopPropagation()}>⠿</div>
             <button class="layer-eye" onclick={(e) => { e.stopPropagation(); editor.toggleLayerVisibility(layer.id); }}>
               <span class={{ dimmed: !layer.visible }}><Eye size={14} /></span>
@@ -256,6 +265,11 @@
         <button class="drawer-action danger" onclick={() => { editor.deleteLayer(editor.activeLayerId); }}>
           <Trash2 size={14} /> Delete
         </button>
+      </div>
+      <div class="drawer-actions-grid">
+        <button class="drawer-action" onclick={() => runAction('group')}><FolderPlus size={14} /> Group</button>
+        <button class="drawer-action" onclick={() => runAction('ungroup')}>Ungroup</button>
+        <button class="drawer-action" onclick={() => { closeLayers(); runAction('edit-layer'); }}>Edit</button>
       </div>
       <div class="drawer-actions-grid">
         <button class="drawer-action" onclick={() => { editor.moveLayerUp(editor.activeLayerId); }}>
@@ -387,6 +401,7 @@
   .rail-tool { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--text-secondary); flex-shrink: 0; padding: 0; }
   .rail-tool:active, .rail-tool.active { color: var(--accent); background: var(--accent-dim); }
   .mobile-canvas-area { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; overflow: hidden; }
+  .mobile-brush-bar.tool-options { display: flex; align-items: center; gap: 8px; overflow-x: auto; white-space: nowrap; }
   .mobile-brush-bar { background: var(--bg-panel); border-top: 1px solid var(--border); padding: 8px 16px; flex-shrink: 0; }
   .brush-sliders { display: flex; flex-direction: column; gap: 4px; }
   .slider-row { display: flex; align-items: center; gap: 8px; }

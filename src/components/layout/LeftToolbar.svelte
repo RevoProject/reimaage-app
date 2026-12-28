@@ -6,13 +6,13 @@
   import {
     Move, SquareDashedBottom, Lasso, WandSparkles, Crop,
     Pipette, Paintbrush, Eraser, Stamp, Type, Pentagon,
-    Hand, ZoomIn, ChevronDown, Circle, RectangleHorizontal, Minus
+    Hand, ZoomIn, Bandage, Blend, PaintBucket, ChevronDown, Circle, RectangleHorizontal, Minus
   } from '@lucide/svelte';
 
   const iconMap: Record<string, any> = {
     Move, SquareDashedBottom, Lasso, WandSparkles, Crop,
     Pipette, Paintbrush, Eraser, Stamp, Type, Pentagon,
-    Hand, ZoomIn,
+    Hand, ZoomIn, Bandage, Blend, PaintBucket,
   };
 
   const marqueeIcon = $derived(

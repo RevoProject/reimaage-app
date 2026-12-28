@@ -13,6 +13,9 @@
     CircleDot, Scale, Contrast, Sparkles, Blend,
   };
 
+  /** New layers change everything below them, otherwise only the active layer changes. */
+  let asLayer = $state(false);
+
   /** An adjustment is highlighted while it is applied to the active layer. */
   function isApplied(id: string): boolean {
     const a = editor.activeLayer?.adjustments;
@@ -42,13 +45,16 @@
       </button>
     </div>
     <div class="adjustments-body">
-      <p class="section-label">Add an adjustment</p>
+      <div class="section-label">
+        <span>Add an adjustment</span>
+        <label title="Changes all layers below and can be edited, hidden or masked later"><input type="checkbox" bind:checked={asLayer} />As new layer</label>
+      </div>
       <div class="adj-grid">
         {#each adjustmentItems as item}
           {const Icon = $derived(iconMap[item.icon])}
           <button
             class={['adj-btn', { active: isApplied(item.id) }]}
-            onclick={() => runAction(item.id)}
+            onclick={() => runAction(asLayer ? `new-adjustment:${item.id}` : item.id)}
             title={item.label}
           >
             {#if Icon}
@@ -67,7 +73,9 @@
   .panel-header button { color: var(--text-muted); padding: 2px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
   .panel-header button:hover { color: var(--text-primary); background: var(--bg-elevated); }
   .adjustments-body { padding: 8px 12px; }
-  .section-label { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; }
+  .section-label input { color-scheme: dark; }
+  .section-label label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .section-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); margin-bottom: 8px; }
   .adj-grid { display: flex; flex-wrap: wrap; gap: 4px; }
   .adj-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-md); color: var(--text-secondary); border: 1px solid var(--border); transition: all 0.12s; }
   .adj-btn:hover { color: var(--text-primary); background: var(--bg-elevated); border-color: var(--border-light); }

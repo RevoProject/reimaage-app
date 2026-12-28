@@ -2,6 +2,29 @@
 
 All notable changes to ReImaage will be documented in this file.
 
+## [0.3.0] - 2026-12-28
+
+### Added
+- Editable text layers with alignment; they survive rotating, scaling, saving and reopening
+- Layer groups, adjustment layers, clipping masks, selecting and moving several layers
+- Healing Brush, Gradient, Paint Bucket; Clone Stamp can be aligned
+- Polygonal Lasso; tolerance, contiguous and all layers for the Magic Wand; `Shift` and `Alt` while selecting; moving the outline of a selection
+- Sepia and Vintage filters
+- PSD: groups, adjustment layers, clipping and masks both ways, layer styles on import, and a message about anything that could not be imported
+- Shortcuts known from Photoshop, renaming layers in place, pasting pictures from other programs
+- Color adjustments on the graphics card for large pictures
+- Browser tests and a GitHub Actions workflow
+
+### Changed
+- `Ctrl+E` merges down as in Photoshop; Export moved to `Ctrl+Alt+Shift+S`
+- Clone Stamp keeps the distance to its source between strokes; turn off Aligned for the old behavior
+
+### Fixed
+- The text field was a few pixels off in Firefox; the brush preview was empty
+
+### Removed
+- Unfinished renderer classes and template icons that nothing used
+
 ## [0.2.0] - 2026-12-28
 
 ### Fixed

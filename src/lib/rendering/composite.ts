@@ -1,6 +1,8 @@
 /** Draws layers with their adjustments, masks, styles and blend modes. Used for the view, export, merge and PSD. */
 import type { Bounds, Layer, LayerStyles } from '../../types/editor';
-import { applyAdjustments, hasAdjustments } from '../pixels';
+import { childrenOf } from '../layers/layerTree';
+import { hasAdjustments } from '../pixels';
+import { adjustCanvas } from './adjust';
 
 export const blendOperations: Record<string, GlobalCompositeOperation> = {
   'Normal': 'source-over', 'Multiply': 'multiply', 'Screen': 'screen', 'Overlay': 'overlay', 'Darken': 'darken',
@@ -120,7 +122,7 @@ export function blurredShape(src: HTMLCanvasElement, color: string, blur: number
 }
 
 interface Piece { canvas: HTMLCanvasElement; operation: GlobalCompositeOperation; opacity: number }
-interface Parts { under: Piece[]; main: HTMLCanvasElement }
+interface Parts { under: Piece[]; main: HTMLCanvasElement; x: number; y: number }
 
 const anyStyle = (s: LayerStyles | undefined) => !!s && Object.values(s).some(v => v?.enabled);
 
@@ -129,16 +131,12 @@ function needsParts(layer: Layer): boolean {
     anyStyle(layer.styles) || (layer.fill ?? 100) < 100;
 }
 
-function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: number, w: number, h: number): Parts {
+function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: number, w: number, h: number, fast: boolean): Parts {
   const content = makeCanvas(w, h);
   const ctx = content.getContext('2d')!;
   ctx.drawImage(source, x, y);
 
-  if (hasAdjustments(layer.adjustments)) {
-    const image = ctx.getImageData(0, 0, w, h);
-    applyAdjustments(image.data, layer.adjustments);
-    ctx.putImageData(image, 0, 0);
-  }
+  if (hasAdjustments(layer.adjustments)) adjustCanvas(content, layer.adjustments, { fast });
   if (layer.cornerRadius > 0) {
     const b = contentBounds(source);
     if (b) {
@@ -161,7 +159,7 @@ function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: numbe
 
   const fill = (layer.fill ?? 100) / 100;
   const styles = layer.styles;
-  if (!anyStyle(styles) && fill === 1) return { under: [], main: content };
+  if (!anyStyle(styles) && fill === 1) return { under: [], main: content, x: 0, y: 0 };
 
   const main = makeCanvas(w, h);
   const m = main.getContext('2d')!;
@@ -215,19 +213,7 @@ function buildParts(layer: Layer, source: HTMLCanvasElement, x: number, y: numbe
     b.drawImage(st.position === 'outside' ? content : erode(content, st.size - out), 0, 0);
     m.drawImage(band, 0, 0);
   }
-  return { under, main };
-}
-
-const partsCache = new Map<string, { key: string; parts: Parts }>();
-
-function partsFor(layer: Layer, source: HTMLCanvasElement, x: number, y: number, w: number, h: number): Parts {
-  const mask = layer.mask?.enabled ? layer.mask.canvas : undefined;
-  const key = JSON.stringify([versionOf(source), versionOf(mask), x, y, w, h, layer.cornerRadius, layer.fill, layer.adjustments, layer.styles]);
-  const cached = partsCache.get(layer.id);
-  if (cached?.key === key) return cached.parts;
-  const parts = buildParts(layer, source, x, y, w, h);
-  partsCache.set(layer.id, { key, parts });
-  return parts;
+  return { under, main, x: 0, y: 0 };
 }
 
 /** The canvas drawn through a matrix onto a new canvas of the given size. */
@@ -254,43 +240,164 @@ export function shiftMask(src: HTMLCanvasElement, dx: number, dy: number): HTMLC
   return c;
 }
 
-export interface LayerPreview { layerId: string; matrix: DOMMatrix }
+/** Layers shown through a transformation that has not been applied to their pixels yet. */
+export interface LayerPreview { layerIds: string[]; matrix: DOMMatrix }
+
+export interface DrawOptions {
+  preview?: LayerPreview | null;
+  /** Layer left out, because something else stands in for it. */
+  hide?: string | null;
+  /** Speed matters more than exact rounding. For the screen only. */
+  fast?: boolean;
+  /** Names what is already on the canvas. Without it the results of adjustment layers cannot be reused. */
+  base?: string;
+}
+
+interface Scene extends DrawOptions {
+  layers: Layer[];
+  canvases: Map<string, HTMLCanvasElement>;
+  w: number;
+  h: number;
+}
+
+// Results of the expensive steps, one per layer. A key describes everything the result depends on.
+const partsCache = new Map<string, { key: string; parts: Parts }>();
+const groupCache = new Map<string, { key: string; canvas: HTMLCanvasElement }>();
+const adjustedCache = new Map<string, { key: string; canvas: HTMLCanvasElement }>();
+let drawings = 0;
+
+/** Changes whenever the look of the layer or of anything inside it changes. */
+function signature(s: Scene, layer: Layer): string {
+  const { mask, name: _name, text: _text, locked: _locked, collapsed: _collapsed, ...look } = layer;
+  return JSON.stringify([
+    look, versionOf(s.canvases.get(layer.id)), mask?.enabled ? versionOf(mask.canvas) : 0, s.hide === layer.id,
+    s.preview?.layerIds.includes(layer.id) ? s.preview.matrix.toString() : '',
+    layer.type === 'group' ? childrenOf(s.layers, layer.id).map(l => signature(s, l)) : '',
+  ]);
+}
+
+/** A plain group only organises: its contents blend with the layers below as if there were no group. */
+function passesThrough(layer: Layer): boolean {
+  return layer.type === 'group' && layer.blendMode === 'Normal' && layer.opacity === 100 && !needsParts(layer);
+}
+
+function partsOf(s: Scene, layer: Layer): Parts | null {
+  const { w, h } = s;
+  const fast = !!s.fast;
+  let source: HTMLCanvasElement | undefined;
+  let x = layer.x, y = layer.y;
+  const preview = s.preview?.layerIds.includes(layer.id) ? s.preview : null;
+  if (layer.type === 'group') {
+    const children = childrenOf(s.layers, layer.id);
+    const key = JSON.stringify([w, h, fast, children.map(l => signature(s, l))]);
+    let cached = groupCache.get(layer.id);
+    if (cached?.key !== key) {
+      cached = { key, canvas: makeCanvas(w, h) };
+      drawSiblings(s, cached.canvas.getContext('2d')!, children, `inside ${w}x${h}`);
+      groupCache.set(layer.id, cached);
+    }
+    source = cached.canvas;
+    x = 0; y = 0;
+  } else {
+    source = s.canvases.get(layer.id);
+    if (source && preview) {
+      source = transformed(source, preview.matrix, x, y, w, h);
+      x = 0; y = 0;
+    }
+  }
+  if (!source) return null;
+  if (!needsParts(layer)) return { under: [], main: source, x, y };
+  if (preview && layer.mask?.canvas) layer = { ...layer, mask: { ...layer.mask, canvas: transformed(layer.mask.canvas, preview.matrix, 0, 0, w, h) } };
+
+  const mask = layer.mask?.enabled ? layer.mask.canvas : undefined;
+  const key = JSON.stringify([versionOf(source), versionOf(mask), x, y, w, h, fast, layer.cornerRadius, layer.fill, layer.adjustments, layer.styles]);
+  const cached = partsCache.get(layer.id);
+  if (cached?.key === key) return cached.parts;
+  const parts = buildParts(layer, source, x, y, w, h, fast);
+  partsCache.set(layer.id, { key, parts });
+  return parts;
+}
+
+function draw(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, x: number, y: number, operation: GlobalCompositeOperation, opacity: number) {
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.globalCompositeOperation = operation;
+  ctx.drawImage(canvas, x, y);
+  ctx.restore();
+}
+
+const operationOf = (layer: Layer) => blendOperations[layer.blendMode] ?? 'source-over';
+
+/** Changes what is already on the canvas. `below` names that content. */
+function drawAdjustment(s: Scene, ctx: CanvasRenderingContext2D, layer: Layer, below: string) {
+  if (!hasAdjustments(layer.adjustments)) return;
+  const { w, h } = s;
+  const key = JSON.stringify([below, w, h, !!s.fast, layer.adjustments]);
+  let cached = adjustedCache.get(layer.id);
+  if (cached?.key !== key) {
+    const canvas = makeCanvas(w, h);
+    canvas.getContext('2d')!.drawImage(ctx.canvas, 0, 0);
+    // Opaque, so that see-through pixels are changed completely and not just as much as they are visible.
+    adjustCanvas(canvas, layer.adjustments, { fast: s.fast, opaque: true });
+    cached = { key, canvas };
+    adjustedCache.set(layer.id, cached);
+  }
+  let changed = cached.canvas;
+  if (layer.mask?.enabled && layer.mask.canvas) {
+    changed = cloneCanvas(changed);
+    draw(changed.getContext('2d')!, layer.mask.canvas, 0, 0, 'destination-in', 1);
+  }
+  const alpha = layer.opacity / 100;
+  if (layer.blendMode === 'Normal') { draw(ctx, changed, 0, 0, 'source-atop', alpha); return; }
+  // Other blend modes would also fill the transparent places, so the original shape is cut out again.
+  const mixed = makeCanvas(w, h);
+  const m = mixed.getContext('2d')!;
+  m.drawImage(ctx.canvas, 0, 0);
+  draw(m, changed, 0, 0, operationOf(layer), alpha);
+  draw(m, ctx.canvas as HTMLCanvasElement, 0, 0, 'destination-in', 1);
+  draw(ctx, mixed, 0, 0, 'copy', 1);
+}
+
+function drawSiblings(s: Scene, ctx: CanvasRenderingContext2D, items: Layer[], below: string) {
+  for (let i = 0; i < items.length; i++) {
+    const layer = items[i];
+    const clipped: Layer[] = [];
+    if (layer.type !== 'adjustment') while (items[i + 1]?.clipped) clipped.push(items[++i]);
+    if (!layer.visible || layer.opacity <= 0 || s.hide === layer.id) continue;
+    const alpha = layer.opacity / 100;
+
+    if (layer.type === 'adjustment') {
+      drawAdjustment(s, ctx, layer, below);
+    } else if (passesThrough(layer) && clipped.length === 0) {
+      drawSiblings(s, ctx, childrenOf(s.layers, layer.id), below);
+    } else {
+      const parts = partsOf(s, layer);
+      if (parts) {
+        for (const piece of parts.under) draw(ctx, piece.canvas, 0, 0, piece.operation, piece.opacity * alpha);
+        let { main, x, y } = parts;
+        if (clipped.length > 0) {
+          const shape = makeCanvas(s.w, s.h);
+          shape.getContext('2d')!.drawImage(main, x, y);
+          const stack = cloneCanvas(shape);
+          const stackCtx = stack.getContext('2d')!;
+          drawSiblings(s, stackCtx, clipped.map(l => ({ ...l, clipped: false })), `on ${signature(s, layer)}`);
+          draw(stackCtx, shape, 0, 0, 'destination-in', 1);
+          main = stack; x = 0; y = 0;
+        }
+        draw(ctx, main, x, y, operationOf(layer), alpha);
+      }
+    }
+    below += signature(s, layer) + clipped.map(l => signature(s, l)).join();
+  }
+}
 
 /** Draws the visible layers, bottom to top, onto the context without clearing it. */
 export function drawLayers(
-  ctx: CanvasRenderingContext2D,
-  layers: Layer[],
-  canvases: Map<string, HTMLCanvasElement>,
-  w: number,
-  h: number,
-  preview?: LayerPreview | null,
+  ctx: CanvasRenderingContext2D, layers: Layer[], canvases: Map<string, HTMLCanvasElement>, w: number, h: number, options: DrawOptions = {},
 ): void {
-  for (const id of partsCache.keys()) if (!layers.some(l => l.id === id)) partsCache.delete(id);
-
-  for (let layer of layers) {
-    let source = canvases.get(layer.id);
-    if (!source || !layer.visible || layer.opacity <= 0) continue;
-    let x = layer.x ?? 0, y = layer.y ?? 0;
-    if (preview?.layerId === layer.id) {
-      source = transformed(source, preview.matrix, x, y, w, h);
-      x = 0; y = 0;
-      if (layer.mask?.canvas) layer = { ...layer, mask: { ...layer.mask, canvas: transformed(layer.mask.canvas, preview.matrix, 0, 0, w, h) } };
-    }
-    const alpha = layer.opacity / 100;
-    const draw = (canvas: HTMLCanvasElement, dx: number, dy: number, operation: GlobalCompositeOperation, opacity: number) => {
-      ctx.globalAlpha = opacity;
-      ctx.globalCompositeOperation = operation;
-      ctx.drawImage(canvas, dx, dy);
-    };
-    ctx.save();
-    const operation = blendOperations[layer.blendMode] ?? 'source-over';
-    if (needsParts(layer)) {
-      const parts = partsFor(layer, source, x, y, w, h);
-      for (const piece of parts.under) draw(piece.canvas, 0, 0, piece.operation, piece.opacity * alpha);
-      draw(parts.main, 0, 0, operation, alpha);
-    } else {
-      draw(source, x, y, operation, alpha);
-    }
-    ctx.restore();
-  }
+  const ids = new Set(layers.map(l => l.id));
+  for (const cache of [partsCache, groupCache, adjustedCache]) for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
+  // When only some layers are drawn, those whose group is missing count as outermost.
+  const roots = layers.filter(l => l.parent === undefined || !ids.has(l.parent));
+  drawSiblings({ ...options, layers, canvases, w, h }, ctx, roots, options.base ?? `drawing ${++drawings}`);
 }

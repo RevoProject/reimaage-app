@@ -5,13 +5,13 @@
   import { ui } from '../../stores/ui.svelte';
   import { modals } from '../../stores/modals.svelte';
   import { setRenderCallback, cancelPendingRender, markDirty } from '../../lib/rendering/renderScheduler';
-  import { measureRender } from '../../lib/rendering/perfInstrument';
-  import { dilate, makeCanvas } from '../../lib/rendering/composite';
+  import { dilate, makeCanvas, touchCanvas } from '../../lib/rendering/composite';
   import { Stroke } from '../../lib/stroke';
-  import { drawText, measureText, type TextStyle } from '../../lib/text';
+  import { measureText, textMatrix } from '../../lib/text';
   import { runWorkerJob } from '../../lib/workers/workerClient';
   import { exportDocument } from '../../services/exportService';
   import { openFile, runAction } from '../../services/actions';
+  import type { Layer, SelectionState, TextStyle } from '../../types/editor';
   import CanvasControls from './CanvasControls.svelte';
   import ContextMenu from './ContextMenu.svelte';
 
@@ -41,8 +41,15 @@
 
   let marqueeDraft = $state.raw<Rect | null>(null);
   let lassoPoints = $state.raw<Point[]>([]);
-  let textBox = $state<(Rect & { text: string; active: boolean }) | null>(null);
-  let shapeDraft: { from: Point; to: Point } | null = null;
+  /** Corners of an unfinished polygonal lasso are fixed by clicks, so it lasts longer than one gesture. */
+  let polygonOpen = $state(false);
+  let polygonHover = $state<Point | null>(null);
+  /** The matrix leads from text coordinates to the document; `layerId` names the text layer being changed. */
+  let textBox = $state.raw<(Rect & { text: string; active: boolean; layerId: string | null; matrix: DOMMatrix }) | null>(null);
+  let draft: { tool: 'shape' | 'gradient'; from: Point; to: Point } | null = null;
+  /** From the clone source to the painted point; kept between strokes when they are aligned. */
+  let cloneOffset: Point | null = null;
+  let healing = false;
   /** Outline shown while a layer is being scaled or rotated. */
   let transformDraft = $state.raw<(Rect & { rotation: number }) | null>(null);
   let isMovingLayer = $state(false);
@@ -53,10 +60,11 @@
   const scale = $derived(editor.canvas.zoom / 100);
   const tool = $derived(editor.activeTool);
   const brushOptions = $derived(editor.toolOptions[tool === 'eraser' ? 'eraser' : 'brush']);
-  const showCursor = $derived(tool === 'brush' || tool === 'eraser' || tool === 'clone');
+  const showCursor = $derived(tool === 'brush' || tool === 'eraser' || tool === 'clone' || tool === 'healing');
+  const usesSource = $derived(tool === 'clone' || tool === 'healing');
   const maskEditIndicator = $derived(editor.editingMaskLayerId !== null);
   const cursors: Record<string, string> = {
-    move: 'default', hand: 'grab', zoom: 'zoom-in', text: 'text', brush: 'crosshair', eraser: 'crosshair', clone: 'crosshair',
+    move: 'default', hand: 'grab', zoom: 'zoom-in', text: 'text', brush: 'crosshair', eraser: 'crosshair', clone: 'crosshair', healing: 'crosshair',
   };
 
   // --- Coordinates -----------------------------------------------------------
@@ -111,7 +119,7 @@
   function render() {
     if (!canvasEl) return;
     const ctx = canvasEl.getContext('2d')!;
-    documentCanvas = exportDocument(documentCanvas, editor.layerPreview);
+    documentCanvas = exportDocument(documentCanvas, { preview: editor.layerPreview, hide: editor.hiddenLayerId, fast: true });
     editor.mainCanvas = documentCanvas;
 
     if (canvasEl.width !== docWidth || canvasEl.height !== docHeight) {
@@ -125,7 +133,12 @@
       ctx.fillRect(0, 0, docWidth, docHeight);
     }
     ctx.drawImage(documentCanvas, 0, 0);
-    if (shapeDraft) drawShape(ctx, shapeDraft.from, shapeDraft.to);
+    if (draft?.tool === 'shape') drawShape(ctx, draft.from, draft.to);
+    if (draft?.tool === 'gradient') {
+      ctx.globalAlpha = editor.toolOptions.gradient.opacity / 100;
+      ctx.drawImage(gradientPicture(draft.from, draft.to), 0, 0);
+      ctx.globalAlpha = 1;
+    }
 
     const { red, green, blue } = ui.channels;
     if (!red || !green || !blue) {
@@ -147,12 +160,12 @@
   }
 
   $effect(() => {
-    setRenderCallback(() => measureRender(render));
+    setRenderCallback(render);
     return cancelPendingRender;
   });
 
   $effect(() => {
-    void [docWidth, docHeight, background, editor.layers, editor.layerCanvases, editor.layerPreview, ui.channels, canvasEl];
+    void [docWidth, docHeight, background, editor.layers, editor.layerCanvases, editor.layerPreview, editor.hiddenLayerId, ui.channels, canvasEl];
     markDirty();
   });
 
@@ -193,13 +206,14 @@
   // --- Painting ----------------------------------------------------------------
 
   function startStroke(p: Point): Gesture | null {
-    const editingMask = maskEditIndicator && tool !== 'clone';
+    const editingMask = maskEditIndicator && !usesSource;
     if (!editingMask && !editor.paintableLayer()) return null;
-    const before = editor.captureState(editingMask ? 'Edit Mask' : tool === 'eraser' ? 'Eraser' : tool === 'clone' ? 'Clone Stamp' : 'Brush');
+    const before = editor.captureState(editingMask ? 'Edit Mask' : tool === 'eraser' ? 'Eraser' : tool === 'clone' ? 'Clone Stamp' : tool === 'healing' ? 'Healing Brush' : 'Brush');
     let clone;
-    if (tool === 'clone') {
+    if (usesSource) {
       const source = editor.cloneSource!;
-      clone = { source: exportDocument(), dx: p.x - source.x, dy: p.y - source.y };
+      if (!cloneOffset || !editor.toolOptions.clone.aligned) cloneOffset = { x: p.x - source.x, y: p.y - source.y };
+      clone = { source: exportDocument(), dx: cloneOffset.x, dy: cloneOffset.y };
     }
     const edit = editingMask ? editor.editableMask() : editor.editablePixels(editor.activeLayerId);
     if (!edit) return null;
@@ -223,9 +237,25 @@
         }
         markDirty();
       },
-      end: () => editor.commitHistory(before),
+      end: () => {
+        editor.commitHistory(before);
+        if (tool === 'healing') finishHealing(stroke);
+      },
       cancel: () => editor.restoreState(before),
     };
+  }
+
+  async function finishHealing(stroke: Stroke) {
+    healing = true;
+    try {
+      await stroke.heal();
+      editor.contentChanged();
+      markDirty();
+    } catch (err) {
+      console.error(err);
+      ui.notify('Healing Brush failed.', 'error');
+    }
+    healing = false;
   }
 
   function startClone(p: Point, e: PointerEvent): Gesture | null {
@@ -233,6 +263,7 @@
     // Touch screens have no Alt key: the first tap sets the source there.
     if (e.altKey || e.pointerType === 'touch') {
       editor.cloneSource = p;
+      cloneOffset = null;
       if (!e.altKey) ui.notify('Clone source set. Now paint where you want the copy.', 'info');
     } else {
       ui.notify('Alt+click the place you want to clone from first.', 'info');
@@ -263,9 +294,101 @@
     ctx.restore();
   }
 
+  /** The gradient across the whole document, limited to the selection. */
+  function gradientPicture(from: Point, to: Point): HTMLCanvasElement {
+    const o = editor.toolOptions.gradient;
+    const c = makeCanvas(docWidth, docHeight);
+    const ctx = c.getContext('2d')!;
+    const g = o.type === 'radial'
+      ? ctx.createRadialGradient(from.x, from.y, 0, from.x, from.y, Math.max(0.01, Math.hypot(to.x - from.x, to.y - from.y)))
+      : ctx.createLinearGradient(from.x, from.y, to.x, to.y);
+    // On a mask, white shows and transparency hides.
+    const start = maskEditIndicator ? '#ffffff' : editor.fgColor;
+    g.addColorStop(0, start);
+    g.addColorStop(1, maskEditIndicator || o.fill === 'fg-transparent' ? `${start}00` : editor.bgColor);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, c.width, c.height);
+    limitToSelection(ctx);
+    return c;
+  }
+
+  function limitToSelection(ctx: CanvasRenderingContext2D) {
+    if (!editor.selection.mask) return;
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(editor.selection.mask, 0, 0);
+  }
+
+  /** Puts a picture of the document's size on the active layer, or on the mask that is being edited. */
+  function applyPicture(label: string, picture: HTMLCanvasElement, opacity: number, replaceMask = false) {
+    if (!maskEditIndicator) {
+      editor.editActivePixels(label, (ctx, ox, oy) => { ctx.globalAlpha = opacity / 100; ctx.drawImage(picture, -ox, -oy); });
+      return;
+    }
+    const before = editor.captureState('Edit Mask');
+    const edit = editor.editableMask();
+    if (!edit) return;
+    const ctx = edit.target.getContext('2d')!;
+    ctx.save();
+    if (replaceMask) {
+      ctx.globalCompositeOperation = 'destination-out';
+      if (editor.selection.mask) ctx.drawImage(editor.selection.mask, 0, 0);
+      else ctx.fillRect(0, 0, docWidth, docHeight);
+      ctx.globalCompositeOperation = 'source-over';
+    } else if (editor.maskEditMode === 'hide') {
+      ctx.globalCompositeOperation = 'destination-out';
+    }
+    ctx.drawImage(picture, 0, 0);
+    ctx.restore();
+    touchCanvas(edit.target);
+    editor.commitHistory(before);
+    markDirty();
+  }
+
+  function startGradient(from: Point): Gesture | null {
+    if (!maskEditIndicator && !editor.paintableLayer()) return null;
+    const finish = () => { draft = null; markDirty(); };
+    return {
+      move: (p, e) => {
+        let to = p;
+        if (e.shiftKey) {
+          // Steps of 45 degrees.
+          const length = Math.hypot(p.x - from.x, p.y - from.y);
+          const angle = Math.round(Math.atan2(p.y - from.y, p.x - from.x) / (Math.PI / 4)) * (Math.PI / 4);
+          to = { x: from.x + Math.cos(angle) * length, y: from.y + Math.sin(angle) * length };
+        }
+        draft = { tool: 'gradient', from, to };
+        markDirty();
+      },
+      end: () => {
+        const line = draft;
+        finish();
+        if (!line || isClick(rectFrom(line.from, line.to))) return;
+        applyPicture('Gradient', gradientPicture(line.from, line.to), editor.toolOptions.gradient.opacity, true);
+      },
+      cancel: finish,
+    };
+  }
+
+  async function paintBucket(p: Point) {
+    if (!insideDocument(p) || (!maskEditIndicator && !editor.paintableLayer())) return;
+    const layerId = editor.activeLayerId;
+    const options = editor.toolOptions.bucket;
+    const area = await similarArea(p, options);
+    if (!area || editor.activeLayerId !== layerId) return;
+    const ctx = area.getContext('2d')!;
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = maskEditIndicator ? '#ffffff' : editor.fgColor;
+    ctx.fillRect(0, 0, area.width, area.height);
+    limitToSelection(ctx);
+    applyPicture('Paint Bucket', area, options.opacity);
+  }
+
   function startShape(from: Point): Gesture | null {
-    if (!editor.paintableLayer()) return null;
-    const finish = () => { shapeDraft = null; markDirty(); };
+    // Shapes on top of text, a group or an adjustment layer get a layer of their own.
+    const layer = editor.activeLayer;
+    const needsLayer = !!layer && (layer.type !== 'image' || !!layer.text);
+    if (!needsLayer && !editor.paintableLayer()) return null;
+    const finish = () => { draft = null; markDirty(); };
     return {
       move: (p, e) => {
         let to = p;
@@ -273,20 +396,18 @@
           const size = Math.max(Math.abs(p.x - from.x), Math.abs(p.y - from.y));
           to = { x: from.x + size * (Math.sign(p.x - from.x) || 1), y: from.y + size * (Math.sign(p.y - from.y) || 1) };
         }
-        shapeDraft = { from, to };
+        draft = { tool: 'shape', from, to };
         markDirty();
       },
       end: () => {
-        const draft = shapeDraft;
+        const shape = draft;
         finish();
-        if (!draft || isClick(rectFrom(draft.from, draft.to))) return;
+        if (!shape || isClick(rectFrom(shape.from, shape.to))) return;
+        if (needsLayer) editor.addLayer();
         const c = makeCanvas(docWidth, docHeight);
         const ctx = c.getContext('2d')!;
-        drawShape(ctx, draft.from, draft.to);
-        if (editor.selection.mask) {
-          ctx.globalCompositeOperation = 'destination-in';
-          ctx.drawImage(editor.selection.mask, 0, 0);
-        }
+        drawShape(ctx, shape.from, shape.to);
+        limitToSelection(ctx);
         editor.editActivePixels('Shape', (target, ox, oy) => target.drawImage(c, -ox, -oy));
       },
       cancel: finish,
@@ -305,25 +426,32 @@
     return [...editor.layers].reverse().find(l => {
       const c = editor.getLayerCanvas(l.id);
       const x = Math.floor(p.x - l.x), y = Math.floor(p.y - l.y);
-      if (!c || !l.visible || l.locked || x < 0 || y < 0 || x >= c.width || y >= c.height) return false;
+      if (!c || !editor.isShown(l) || l.locked || x < 0 || y < 0 || x >= c.width || y >= c.height) return false;
       return c.getContext('2d')!.getImageData(x, y, 1, 1).data[3] > 0;
     })?.id;
   }
 
-  function startMove(from: Point): Gesture {
-    if (editor.autoSelect) {
+  function startMove(from: Point, e: PointerEvent): Gesture {
+    if (editor.autoSelect || e.ctrlKey || e.metaKey) {
       const hit = layerAt(from);
-      if (hit) editor.selectLayer(hit);
+      if (hit && e.shiftKey) editor.selectLayer(hit, 'toggle');
+      else if (hit && !editor.targetIds.includes(hit)) editor.selectLayer(hit);
     }
-    const id = editor.activeLayerId;
-    const before = editor.captureState('Move');
+    let ids = editor.targetIds;
+    let before = editor.captureState('Move');
     let refused = false;
     return {
       move: (p) => {
         if (refused || (!isMovingLayer && isClick(rectFrom(from, p)))) return;
-        if (!isMovingLayer && editor.isLocked(id)) { refused = true; return; }
+        if (!isMovingLayer && !e.altKey && editor.isLocked(ids)) { refused = true; return; }
+        if (!isMovingLayer && e.altKey) {
+          // Alt drags a copy and leaves the original in place.
+          editor.duplicateLayer(editor.activeLayerId);
+          ids = editor.targetIds;
+          before = editor.captureState('Move');
+        }
         isMovingLayer = true;
-        editor.moveLayerFrom(before, id, p.x - from.x, p.y - from.y);
+        editor.moveLayersFrom(before, ids, p.x - from.x, p.y - from.y);
       },
       end: () => {
         if (isMovingLayer) editor.commitHistory(before);
@@ -335,14 +463,14 @@
 
   const transformRect = $derived.by((): Rect | null => {
     if (tool !== 'move' || !editor.showTransformControls || isMovingLayer) return null;
-    const layer = editor.activeLayer;
-    if (!layer || layer.locked || !layer.visible) return null;
-    const b = editor.contentRect(layer.id);
+    const ids = editor.targetIds;
+    if (editor.layers.some(l => ids.includes(l.id) && l.locked) || !editor.activeLayer || !editor.isShown(editor.activeLayer)) return null;
+    const b = editor.contentRect(...ids);
     return b && { x: b.x, y: b.y, w: b.width, h: b.height };
   });
 
   function startTransform(handle: string, box: Rect, from: Point): Gesture {
-    const layerId = editor.activeLayerId;
+    const layerIds = editor.targetIds;
     const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
     const reset = () => { transformDraft = null; };
     return {
@@ -365,7 +493,7 @@
             x: anchor.x + (box.x - anchor.x) * sx, y: anchor.y + (box.y - anchor.y) * sy, w: box.w * sx, h: box.h * sy, rotation: 0,
           };
         }
-        editor.layerPreview = { layerId, matrix };
+        editor.layerPreview = { layerIds, matrix };
       },
       end: () => { editor.bakeLayerPreview('Transform'); reset(); },
       cancel: () => { editor.layerPreview = null; reset(); },
@@ -375,12 +503,47 @@
   // --- Selecting, cropping, text --------------------------------------------------
 
   function clickedAway() {
-    if (editor.selectionMode === 'replace') editor.deselect();
+    if (editor.effectiveSelectionMode === 'replace') editor.deselect();
+  }
+
+  /** As in other editors, Shift adds to an existing selection, Alt takes away and both together intersect. */
+  function heldMode(e: PointerEvent) {
+    if (!editor.selection.mask) return null;
+    return e.shiftKey && e.altKey ? 'intersect' : e.shiftKey ? 'add' : e.altKey ? 'subtract' : null;
+  }
+
+  /** Runs a selection gesture with the mode chosen by the keys held at its start. */
+  function selecting(p: Point, e: PointerEvent, start: () => Gesture): Gesture {
+    const held = heldMode(e);
+    const mask = editor.selection.mask;
+    const inside = mask && insideDocument(p) && mask.getContext('2d')!.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data[3] > 127;
+    if (inside && !held && editor.selectionMode === 'replace') return startMoveSelection(p, editor.selection);
+    editor.holdSelectionMode(held);
+    const g = start();
+    return {
+      move: g.move,
+      end: (at, ev) => { g.end?.(at, ev); editor.holdSelectionMode(null); },
+      cancel: () => { g.cancel?.(); editor.holdSelectionMode(null); },
+    };
+  }
+
+  function startMoveSelection(from: Point, selection: SelectionState): Gesture {
+    let moved = false;
+    return {
+      move: (p) => {
+        if (!moved && isClick(rectFrom(from, p))) return;
+        moved = true;
+        editor.moveSelectionFrom(selection, p.x - from.x, p.y - from.y);
+      },
+      end: () => { if (!moved) clickedAway(); },
+      cancel: () => editor.restoreSelection(selection),
+    };
   }
 
   function startMarquee(from: Point): Gesture {
+    const adding = editor.effectiveSelectionMode !== editor.selectionMode;
     return {
-      move: (p, e) => { marqueeDraft = rectFrom(from, p, e.shiftKey ? 1 : 0); },
+      move: (p, e) => { marqueeDraft = rectFrom(from, p, e.shiftKey && !adding ? 1 : 0); },
       end: () => {
         const r = marqueeDraft;
         marqueeDraft = null;
@@ -406,22 +569,68 @@
     };
   }
 
-  async function magicWand(p: Point) {
-    if (!insideDocument(p) || !documentCanvas) return;
-    const image = documentCanvas.getContext('2d')!.getImageData(0, 0, docWidth, docHeight);
+  function addPolygonPoint(p: Point, e: PointerEvent) {
+    const near = (q: Point) => Math.hypot(p.x - q.x, p.y - q.y) * scale < 8;
+    if (!polygonOpen) {
+      editor.holdSelectionMode(heldMode(e));
+      polygonOpen = true;
+      lassoPoints = [p];
+      polygonHover = p;
+    } else if (lassoPoints.length > 2 && near(lassoPoints[0])) {
+      closePolygon();
+    } else if (!near(lassoPoints[lassoPoints.length - 1])) {
+      lassoPoints = [...lassoPoints, p];
+    }
+  }
+
+  function closePolygon(select = true) {
+    if (!polygonOpen) return;
+    const points = lassoPoints;
+    polygonOpen = false;
+    lassoPoints = [];
+    polygonHover = null;
+    if (select && points.length > 2) editor.selectPolygon(points);
+    else if (select) clickedAway();
+    editor.holdSelectionMode(null);
+  }
+
+  $effect(() => { if (tool !== 'lasso' || editor.toolOptions.lasso.style !== 'polygon') untrack(() => closePolygon(false)); });
+
+  /** White where the colour resembles the clicked one, or null when something else happened in the meantime. */
+  async function similarArea(p: Point, options: { tolerance: number; contiguous: boolean; sampleAll: boolean }): Promise<HTMLCanvasElement | null> {
+    let source = documentCanvas;
+    if (!options.sampleAll) {
+      const layer = editor.activeLayer, pixels = editor.getLayerCanvas(editor.activeLayerId);
+      if (!layer || !pixels) { ui.notify('This layer has no pixels. Turn on "All Layers" to use the whole picture.', 'info'); return null; }
+      source = makeCanvas(docWidth, docHeight);
+      source.getContext('2d')!.drawImage(pixels, layer.x, layer.y);
+    }
+    if (!source) return null;
+    const image = source.getContext('2d')!.getImageData(0, 0, docWidth, docHeight);
     try {
       const result = await runWorkerJob<{ width: number; height: number; maskData: ArrayBuffer }>('flood-fill', {
         imageData: { data: image.data.buffer, width: image.width, height: image.height },
-        startX: Math.floor(p.x), startY: Math.floor(p.y), tolerance: 32,
+        startX: Math.floor(p.x), startY: Math.floor(p.y), tolerance: options.tolerance, contiguous: options.contiguous,
       });
-      if (result.width !== docWidth || result.height !== docHeight) return;
+      if (result.width !== docWidth || result.height !== docHeight) return null;
       const mask = makeCanvas(result.width, result.height);
       mask.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(result.maskData), result.width, result.height), 0, 0);
-      editor.applySelection('mask', mask);
+      return mask;
     } catch (err) {
       console.error(err);
-      ui.notify('Magic Wand failed.', 'error');
+      ui.notify('The area could not be found.', 'error');
+      return null;
     }
+  }
+
+  async function magicWand(p: Point, e: PointerEvent) {
+    if (!insideDocument(p)) return;
+    const held = heldMode(e);
+    const area = await similarArea(p, editor.toolOptions['magic-wand']);
+    if (!area) return;
+    editor.holdSelectionMode(held);
+    editor.applySelection('mask', area);
+    editor.holdSelectionMode(null);
   }
 
   function startCrop(from: Point): Gesture {
@@ -465,26 +674,65 @@
     return { w: Math.max(textBox.w, content.w + style.fontSize * 0.5), h: Math.max(textBox.h, content.h) };
   });
 
+  function textLayerAt(p: Point): Layer | undefined {
+    return [...editor.layers].reverse().find(l => {
+      if (!l.text || !editor.isShown(l)) return false;
+      const at = textMatrix(l, l.text).inverse().transformPoint(p);
+      const size = measureText(l.text.content, l.text.style, l.text.width);
+      return at.x >= 0 && at.y >= 0 && at.x <= size.w && at.y <= size.h;
+    });
+  }
+
+  function openText(layer: Layer) {
+    if (!layer.text) return;
+    commitText();
+    editor.selectLayer(layer.id);
+    if (editor.isLocked([layer.id])) return;
+    editor.hiddenLayerId = layer.id;
+    textBox = { x: 0, y: 0, w: layer.text.width, h: 0, text: layer.text.content, active: true, layerId: layer.id, matrix: textMatrix(layer, layer.text) };
+  }
+
+  $effect(() => {
+    const id = editor.textRequest;
+    if (!id) return;
+    untrack(() => {
+      editor.textRequest = null;
+      const layer = editor.layers.find(l => l.id === id);
+      if (layer) openText(layer);
+    });
+  });
+
   function startText(from: Point): Gesture {
-    textBox = { ...from, w: 0, h: 0, text: '', active: false };
+    const existing = textLayerAt(from);
+    const box = (r: Rect, active: boolean) => {
+      textBox = { ...r, text: '', active, layerId: null, matrix: new DOMMatrix().translate(r.x, r.y) };
+    };
     return {
-      move: (p) => { textBox = { ...rectFrom(from, p), text: '', active: false }; },
+      move: (p) => { if (!existing) box(rectFrom(from, p), false); },
       end: () => {
-        if (!textBox) return;
-        const box = isClick(textBox) ? { ...from, w: 0, h: 0 } : textBox;
-        textBox = { ...box, text: '', active: true };
+        if (existing) { openText(existing); return; }
+        // No layer is hidden, but style changes belong to the text being typed and not to the active layer.
+        editor.hiddenLayerId = '';
+        box(textBox && !isClick(textBox) ? textBox : { ...from, w: 0, h: 0 }, true);
       },
       cancel: () => { textBox = null; },
     };
   }
 
+  function closeText() {
+    textBox = null;
+    editor.hiddenLayerId = null;
+  }
+
   function commitText() {
     const box = textBox;
     if (!box?.active) return;
-    textBox = null;
-    if (!box.text.trim()) return;
+    closeText();
     const style = { ...textStyle() };
-    editor.addDrawnLayer(box.text.trim().split('\n')[0].slice(0, 24), 'Text', ctx => drawText(ctx, box.text, style, box.x, box.y, box.w));
+    const old = box.layerId ? editor.layers.find(l => l.id === box.layerId)?.text : undefined;
+    if (box.layerId && !old) return;
+    if (old && old.content === box.text && JSON.stringify(old.style) === JSON.stringify(style)) return;
+    editor.setText(box.layerId, { content: box.text, style, width: box.w }, box.matrix);
   }
 
   $effect(() => { if (textBox?.active) textInputEl?.focus(); });
@@ -509,14 +757,18 @@
     switch (tool) {
       case 'move': {
         const handle = (e.target as HTMLElement).dataset?.handle;
-        return handle && transformRect ? startTransform(handle, transformRect, p) : startMove(p);
+        return handle && transformRect ? startTransform(handle, transformRect, p) : startMove(p, e);
       }
       case 'brush': case 'eraser': return startStroke(p);
-      case 'clone': return startClone(p, e);
+      case 'clone': case 'healing': return startClone(p, e);
+      case 'gradient': return startGradient(p);
+      case 'bucket': paintBucket(p); return null;
       case 'shape': return startShape(p);
-      case 'marquee': return startMarquee(p);
-      case 'lasso': return startLasso(p);
-      case 'magic-wand': magicWand(p); return null;
+      case 'marquee': return selecting(p, e, () => startMarquee(p));
+      case 'lasso':
+        if (editor.toolOptions.lasso.style === 'polygon') { addPolygonPoint(p, e); return null; }
+        return selecting(p, e, () => startLasso(p));
+      case 'magic-wand': magicWand(p, e); return null;
       case 'crop': return startCrop(p);
       case 'text': return startText(p);
       case 'eyedropper': pickColor(p); return { move: pickColor };
@@ -547,7 +799,7 @@
         return;
       }
     }
-    if (gesture || pinch) return;
+    if (gesture || pinch || healing) return;
     if (e.button === 1) e.preventDefault();
     gesture = startGesture(toDocument(e), e);
   }
@@ -565,7 +817,15 @@
       pinch = next;
       return;
     }
+    if (polygonOpen) polygonHover = toDocument(e);
     gesture?.move?.(toDocument(e), e);
+  }
+
+  function onDblClick(e: MouseEvent) {
+    if (polygonOpen) { closePolygon(); return; }
+    if (tool !== 'move') return;
+    const layer = textLayerAt(toDocument(e));
+    if (layer) { editor.setActiveTool('text'); openText(layer); }
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -591,6 +851,14 @@
   }
 
   function onWindowKeydown(e: KeyboardEvent) {
+    if (polygonOpen && ['Escape', 'Enter', 'Backspace', 'Delete'].includes(e.key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Enter') closePolygon();
+      else if (e.key === 'Escape' || lassoPoints.length < 2) closePolygon(false);
+      else lassoPoints = lassoPoints.slice(0, -1);
+      return;
+    }
     if (e.key !== 'Escape' || !gesture) return;
     e.stopImmediatePropagation();
     gesture.cancel?.();
@@ -660,6 +928,7 @@
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
     onpointercancel={onPointerUp}
+    ondblclick={onDblClick}
     onpointerleave={() => { pointer = null; }}
     oncontextmenu={handleContextMenu}
   >
@@ -687,7 +956,7 @@
     {#if showCursor && pointer}
       <div class="cursor-preview" style="left:calc(50% + {pointer.x}px);top:calc(50% + {pointer.y}px);width:{brushOptions.size * scale}px;height:{brushOptions.size * scale}px;{brushOptions.shape === 'square' ? 'border-radius:0;' : ''}border-color:{maskEditIndicator ? 'rgba(180,130,255,0.9)' : tool === 'eraser' ? 'rgba(255,100,100,0.8)' : 'rgba(255,255,255,0.8)'};opacity:{Math.max(30, brushOptions.opacity)}%;"></div>
     {/if}
-    {#if tool === 'clone' && editor.cloneSource}
+    {#if usesSource && editor.cloneSource}
       <div class="clone-source" style={place(editor.cloneSource.x, editor.cloneSource.y)}></div>
     {/if}
     {#if marqueeDraft}
@@ -705,9 +974,9 @@
         <canvas bind:this={maskOverlayEl} class="selection-mask-overlay" style={placeRect({ x: 0, y: 0, w: docWidth, h: docHeight })}></canvas>
       {/if}
     {/if}
-    {#if lassoPoints.length > 1}
+    {#if lassoPoints.length > 1 || polygonOpen}
       <svg class="selection-svg" style="{placeRect({ x: 0, y: 0, w: docWidth, h: docHeight })}overflow:visible;">
-        <polyline points={lassoPoints.map(p => `${p.x * scale},${p.y * scale}`).join(' ')} class="selection-border active" fill="none" />
+        <polyline points={(polygonHover ? [...lassoPoints, polygonHover] : lassoPoints).map(p => `${p.x * scale},${p.y * scale}`).join(' ')} class="selection-border active" fill="none" />
       </svg>
     {/if}
     {#if editor.cropActive && editor.cropRect.w > 0 && editor.cropRect.h > 0}
@@ -735,13 +1004,15 @@
     {/if}
     {#if textBox}
       {const style = $derived(textStyle())}
+      {const m = $derived(textBox.matrix)}
       <div class={['text-overlay', { 'vertical-text': style.vertical }]} onpointerdown={keepFromCanvas} onwheel={keepFromCanvas} oncontextmenu={keepFromCanvas}
-        style="{placeRect({ x: textBox.x, y: textBox.y, w: textBox.active ? textSize.w : textBox.w, h: textBox.active ? textSize.h : textBox.h })}color:{style.color};font-size:{style.fontSize * scale}px;font-weight:{style.fontWeight};-webkit-text-stroke:{style.strokeWidth * scale}px {style.strokeColor};">
+        style="{textBox.active ? `${placeRect({ x: 0, y: 0, w: textSize.w, h: textSize.h })}transform-origin:1px 1px;transform:matrix(${m.a},${m.b},${m.c},${m.d},${m.e * scale},${m.f * scale});` : placeRect(textBox)}color:{style.color};font-size:{style.fontSize * scale}px;font-weight:{style.fontWeight};-webkit-text-stroke:{style.strokeWidth * scale}px {style.strokeColor};">
         {#if textBox.active}
           <textarea bind:this={textInputEl} class="text-input" aria-label="Text" wrap={textBox.w > 0 ? 'soft' : 'off'}
-            style="font-family:'{style.fontFamily}';{style.italic ? 'font-style:italic;' : ''}{style.underline ? 'text-decoration:underline;' : ''}"
-            bind:value={textBox.text}
-            onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); } if (e.key === 'Escape') textBox = null; }}
+            style="font-family:'{style.fontFamily}';{style.italic ? 'font-style:italic;' : ''}{style.underline ? 'text-decoration:underline;' : ''}text-align:{style.align ?? 'left'};"
+            value={textBox.text}
+            oninput={(e) => { if (textBox) textBox = { ...textBox, text: e.currentTarget.value }; }}
+            onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitText(); } if (e.key === 'Escape') closeText(); }}
             placeholder="Type here..."></textarea>
         {/if}
       </div>
@@ -785,7 +1056,7 @@
   .drop-overlay span { font-size: 16px; font-weight: 600; color: var(--accent); }
   .text-overlay { position: absolute; box-sizing: content-box; margin: -1px 0 0 -1px; z-index: 31; border: 1px dashed var(--accent); background: rgba(0,0,0,0.3); pointer-events: auto; overflow: hidden; }
   .text-overlay.vertical-text { writing-mode: vertical-lr; text-orientation: upright; }
-  .text-input { width: 100%; height: 100%; background: transparent; border: none; outline: none; color: inherit; font: inherit; resize: none; padding: 0; line-height: 1.2; overflow: hidden; paint-order: stroke fill; }
+  .text-input { display: block; width: 100%; height: 100%; background: transparent; border: none; outline: none; color: inherit; font: inherit; resize: none; padding: 0; line-height: 1.2; overflow: hidden; paint-order: stroke fill; }
   .cursor-preview { position: absolute; border: 1.5px solid; border-radius: 50%; pointer-events: none; z-index: 30; transform: translate(-50%, -50%); transition: width 0.05s, height 0.05s; }
   .selection-svg { position: absolute; pointer-events: none; z-index: 25; }
   .selection-border { fill: none; stroke: rgba(255,255,255,0.8); stroke-width: 1.5; stroke-dasharray: 6 3; animation: marching-ants 0.5s linear infinite; }

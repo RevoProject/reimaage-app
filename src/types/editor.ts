@@ -8,6 +8,9 @@ export type ToolId =
   | 'brush'
   | 'eraser'
   | 'clone'
+  | 'healing'
+  | 'bucket'
+  | 'gradient'
   | 'text'
   | 'shape'
   | 'hand'
@@ -29,6 +32,28 @@ export interface LayerStyles {
   colorOverlay?: { enabled: boolean; color: string; blendMode: BlendMode; opacity: number };
   outerGlow?: { enabled: boolean; size: number; spread: number; color: string; opacity: number; blendMode: BlendMode };
   dropShadow?: { enabled: boolean; angle: number; distance: number; size: number; spread: number; color: string; opacity: number };
+}
+
+export interface TextStyle {
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: string;
+  color: string;
+  strokeColor: string;
+  strokeWidth: number;
+  italic: boolean;
+  underline: boolean;
+  vertical: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+
+export interface TextData {
+  content: string;
+  style: TextStyle;
+  /** Width the text wraps at; 0 means that only Enter starts a new line. */
+  width: number;
+  /** From text coordinates to the layer's own coordinates: a, b, c, d, e, f as in CSS matrix(). */
+  matrix: number[];
 }
 
 export interface LayerMask {
@@ -67,10 +92,20 @@ export interface Layer {
   locked: boolean;
   opacity: number;
   blendMode: BlendMode;
+  /**
+   * 'image' has pixels, 'adjustment' changes everything below it, 'group' holds the layers that name it as
+   * their parent. The list is flat, bottom to top; a group comes right after its contents (see layerTree.ts).
+   */
   type: 'image' | 'adjustment' | 'group';
-  thumbnail?: string;
-  children?: Layer[];
-  imageData?: string;
+  parent?: string;
+  /** Group contents are folded in the Layers panel. */
+  collapsed?: boolean;
+  /** Visible only where the layer below has pixels. */
+  clipped?: boolean;
+  /** Dialog that edits this adjustment layer. */
+  adjustmentKind?: string;
+  /** Present while the text can still be edited; the layer's pixels are drawn from it. */
+  text?: TextData;
   styles?: LayerStyles;
   cornerRadius: number;
   x: number;
@@ -104,14 +139,6 @@ export interface Asset {
   width: number;
   height: number;
   favorite: boolean;
-}
-
-export interface BrushSettings {
-  preset: string;
-  size: number;
-  opacity: number;
-  flow: number;
-  hardness: number;
 }
 
 export interface CanvasState {

@@ -65,6 +65,11 @@ export const effects: Record<string, Effect> = {
   'reduce-noise': { title: 'Reduce Noise', kind: 'filter', filter: 'noise', fields: [range('strength', 'Strength', 1, 100, 30)] },
   twirl: { title: 'Twirl', kind: 'filter', filter: 'twirl', fields: [range('angle', 'Angle', -720, 720, 90, 1, '°')] },
   pixelate: { title: 'Pixelate', kind: 'filter', filter: 'pixelate', fields: [range('size', 'Cell Size', 2, 100, 10, 1, ' px')] },
+  sepia: { title: 'Sepia', kind: 'filter', filter: 'sepia', fields: [range('strength', 'Strength', 0, 100, 80, 1, '%')] },
+  vintage: {
+    title: 'Vintage', kind: 'filter', filter: 'vintage',
+    fields: [range('strength', 'Strength', 0, 100, 80, 1, '%'), range('vignette', 'Vignette', 0, 100, 40, 1, '%')],
+  },
   'remove-bg': {
     title: 'Remove Background', kind: 'filter', filter: 'remove-background', fields: [range('tolerance', 'Tolerance', 0, 150, 32)],
     hint: 'Clears the area connected to the corners. Works best on a plain background.',

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { ui } from '../../stores/ui.svelte';
-  import { X, Eye, Plus } from '@lucide/svelte';
+  import { X, Eye, FolderPlus, Plus } from '@lucide/svelte';
   import LayerItem from '../editor/LayerItem.svelte';
   import type { SidebarTab } from '../../types/editor';
 
@@ -66,12 +66,13 @@
       </div>
 
       <div class="layers-list">
-        {#each [...editor.layers].reverse() as layer (layer.id)}
-          <LayerItem {layer} />
+        {#each editor.layerRows as { layer, depth } (layer.id)}
+          <LayerItem {layer} {depth} />
         {/each}
       </div>
 
       <div class="layers-actions">
+        <button class="layer-act" title="Group Layers (Ctrl+G)" onclick={() => editor.groupLayers()}><FolderPlus size={14} /></button>
         <button class="layer-act" title="Duplicate Layer" onclick={() => editor.duplicateLayer(editor.activeLayerId)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         </button>

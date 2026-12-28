@@ -1,12 +1,24 @@
 /** Live preview of an adjustment or filter: nothing enters the history until commit(). */
-import type { Adjustments } from '../types/editor';
+import type { Adjustments, HistoryEntry } from '../types/editor';
 import type { FilterName, FilterParams } from '../lib/pixels';
-import { runWorkerJob } from '../lib/workers/workerClient';
+import { cancelJobs, JobCancelled, runWorkerJob } from '../lib/workers/workerClient';
 import { cloneCanvas, makeCanvas } from '../lib/rendering/composite';
 import { editor } from '../stores/editor.svelte';
 
+/** State from before a new adjustment layer whose dialog is about to open. */
+let fresh: { id: string; before: HistoryEntry } | null = null;
+
+/** Adds an adjustment layer. Cancelling the dialog that opens next takes the layer away again. */
+export function createAdjustmentLayer(kind: string, name: string) {
+  const before = editor.captureState(`${name} Layer`);
+  editor.addAdjustmentLayer(kind, name);
+  fresh = { id: editor.activeLayerId, before };
+}
+
 export function startAdjustment(label: string) {
   const id = editor.activeLayerId;
+  const created = fresh?.id === id ? fresh.before : null;
+  fresh = null;
   const before = editor.captureState(label);
   const original: Partial<Adjustments> = editor.activeLayer?.adjustments ?? {};
   let changed = false;
@@ -14,8 +26,8 @@ export function startAdjustment(label: string) {
     original,
     set(patch: Partial<Adjustments>) { changed = true; editor.setAdjustments(id, patch); },
     reset() { changed = false; editor.restoreState(before); },
-    commit() { if (changed) editor.commitHistory(before); },
-    cancel() { editor.restoreState(before); },
+    commit() { if (created || changed) editor.commitHistory(created ?? before); },
+    cancel() { editor.restoreState(created ?? before); },
   };
 }
 export type AdjustmentSession = ReturnType<typeof startAdjustment>;
@@ -35,7 +47,14 @@ export function startFilter(label: string) {
     /** Resolves to false when a newer call or closing the dialog made this result obsolete. */
     async apply(name: FilterName, params: FilterParams): Promise<boolean> {
       const run = ++latest;
-      const result = await runWorkerJob<Uint8ClampedArray<ArrayBuffer>>('filter', { name, pixels, width, height, params });
+      cancelJobs('filter');
+      let result;
+      try {
+        result = await runWorkerJob<Uint8ClampedArray<ArrayBuffer>>('filter', { name, pixels, width, height, params });
+      } catch (err) {
+        if (err instanceof JobCancelled) return false;
+        throw err;
+      }
       if (run !== latest || closed) return false;
       const out = makeCanvas(width, height);
       const ctx = out.getContext('2d')!;
@@ -54,9 +73,9 @@ export function startFilter(label: string) {
       editor.setLayerCanvas(id, out);
       return true;
     },
-    reset() { latest++; editor.restoreState(before); },
+    reset() { latest++; cancelJobs('filter'); editor.restoreState(before); },
     commit() { closed = true; editor.commitHistory(before); },
-    cancel() { closed = true; editor.restoreState(before); },
+    cancel() { closed = true; cancelJobs('filter'); editor.restoreState(before); },
   };
 }
 export type FilterSession = ReturnType<typeof startFilter>;

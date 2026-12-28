@@ -1,5 +1,5 @@
 import { editor } from '../stores/editor.svelte';
-import { drawLayers, makeCanvas, type LayerPreview } from '../lib/rendering/composite';
+import { drawLayers, makeCanvas, type DrawOptions } from '../lib/rendering/composite';
 import { canvasToBlob, downloadBlob, safeFilename, validateDimensions } from './imageUtils';
 
 export interface ExportOptions {
@@ -34,7 +34,7 @@ export async function exportCanvas(sourceCanvas: HTMLCanvasElement, options: Exp
 }
 
 /** The finished picture with real transparency and without anything that belongs only to the view. */
-export function exportDocument(reuse?: HTMLCanvasElement | null, preview?: LayerPreview | null): HTMLCanvasElement {
+export function exportDocument(reuse?: HTMLCanvasElement | null, options?: DrawOptions): HTMLCanvasElement {
   const { width, height, background } = editor.canvas;
   const canvas = reuse?.width === width && reuse.height === height ? reuse : makeCanvas(width, height);
   const ctx = canvas.getContext('2d')!;
@@ -43,7 +43,7 @@ export function exportDocument(reuse?: HTMLCanvasElement | null, preview?: Layer
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);
   }
-  drawLayers(ctx, editor.layers, editor.layerCanvases, width, height, preview);
+  drawLayers(ctx, editor.layers, editor.layerCanvases, width, height, { ...options, base: background });
   return canvas;
 }
 

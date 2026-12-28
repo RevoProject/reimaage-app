@@ -5,10 +5,12 @@ import { ui } from '../stores/ui.svelte';
 import { effects } from '../data/effects';
 import { clearRecoveryData } from '../lib/persistence/projectRecovery';
 import type { ToolId } from '../types/editor';
+import { adjustmentItems } from '../data/sampleAssets';
+import { createAdjustmentLayer } from './effectSession';
 import { exportCanvas, exportDocument } from './exportService';
 import { IMAGE_TYPES, pickFile, readImage, type OpenedImage } from './fileService';
 import { downloadBlob, safeFilename } from './imageUtils';
-import { deserializeProject } from './projectSerializer';
+import { deserializeProject, projectToBlob } from './projectSerializer';
 import { importSvgAsRaster } from './svgImporter';
 
 export async function confirmDiscard(): Promise<boolean> {
@@ -36,7 +38,9 @@ export async function openFile(file: File): Promise<void> {
     } else if (name.endsWith('.psd')) {
       const { readPsdLayers } = await import('./psd');
       const psd = await readPsdLayers(file);
-      if (await confirmDiscard()) editor.loadLayers(file.name.replace(/\.[^.]+$/, ''), psd.width, psd.height, 'transparent', psd.items);
+      if (!(await confirmDiscard())) return;
+      editor.loadLayers(file.name.replace(/\.[^.]+$/, ''), psd.width, psd.height, 'transparent', psd.items);
+      if (psd.lost.length > 0) await modals.showAlert(`Some parts of "${file.name}" could not be taken over: ${psd.lost.join(', ')}. Keep the original file if you need them.`);
     } else {
       const img = name.endsWith('.svg') ? await importSvgAsRaster(file) : await readImage(file);
       if (await confirmDiscard()) openAsProject(img);
@@ -57,6 +61,38 @@ export async function importFileAsLayer(file: File): Promise<void> {
   }
 }
 
+/** A picture from the system clipboard. Our own copy goes back to the place it came from. */
+export async function pasteImage(file: Blob): Promise<void> {
+  try {
+    const img = await readImage(new File([file], 'Pasted Layer.png', { type: file.type }));
+    if (editor.isOwnCopy(img.width, img.height)) editor.pasteClipboard();
+    else editor.addImageLayer(img.canvas, 'Pasted Layer');
+  } catch (err) {
+    console.error(err);
+    ui.notify('The copied picture could not be pasted.', 'error');
+  }
+}
+
+async function paste() {
+  if (!editor.clipboardFresh) {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(t => t.startsWith('image/'));
+        if (type) { await pasteImage(await item.getType(type)); return; }
+      }
+    } catch { /* not allowed or not supported: our own clipboard is still there */ }
+  }
+  editor.pasteClipboard();
+}
+
+/** Copied pixels are also offered to other programs. */
+function copy() {
+  const canvas = editor.copySelection() && editor.copiedCanvas;
+  if (!canvas || typeof ClipboardItem === 'undefined') return;
+  const png = new Promise<Blob>((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('No picture'))), 'image/png'));
+  try { navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).catch(() => {}); } catch { /* only inside the app then */ }
+}
+
 async function pick(accept: string, use: (file: File) => Promise<void>) {
   const file = await pickFile(accept);
   if (file) await use(file);
@@ -69,8 +105,7 @@ async function saveProject(askName = false) {
     editor.projectName = name;
   }
   try {
-    const blob = new Blob([JSON.stringify(editor.getProjectData())], { type: 'application/json' });
-    downloadBlob(blob, `${safeFilename(editor.projectName)}.reevimg`);
+    downloadBlob(projectToBlob(editor.getProjectData()), `${safeFilename(editor.projectName)}.reevimg`);
     editor.markSaved();
     await clearRecoveryData();
     ui.notify('Project saved.', 'success');
@@ -120,6 +155,26 @@ async function selectionAmount(title: string, value: string, use: (px: number) =
   if (input !== null) use(parseFloat(input));
 }
 
+/** Opens whatever the layer is edited with. */
+function editLayer() {
+  const layer = editor.activeLayer;
+  if (layer?.type === 'adjustment' && layer.adjustmentKind) return runAction(layer.adjustmentKind);
+  if (layer?.text) { editor.setActiveTool('text'); editor.textRequest = layer.id; return; }
+  modals.blendingOptionsLayerId = editor.activeLayerId;
+  modals.blendingOptionsOpen = true;
+}
+
+/** Photoshop's Adjustments panel: a new layer above the active one, with its dialog open. */
+async function newAdjustmentLayer(kind: string) {
+  const name = kind === 'invert' ? 'Invert' : adjustmentItems.find(a => a.id === kind)?.label;
+  if (!name) return;
+  if (kind !== 'invert') { createAdjustmentLayer(kind, name); await runAction(kind); return; }
+  const before = editor.captureState('Invert Layer');
+  editor.addAdjustmentLayer(kind, name);
+  editor.setAdjustments(editor.activeLayerId, { invert: true });
+  editor.commitHistory(before);
+}
+
 const actions: Record<string, () => unknown> = {
   'new-project': () => { modals.newProjectOpen = true; },
   'open-image': () => pick(`${IMAGE_TYPES},.svg,.psd`, openFile),
@@ -137,9 +192,14 @@ const actions: Record<string, () => unknown> = {
   'undo': editor.undo,
   'redo': editor.redo,
   'cut': () => editor.cutSelection(),
-  'copy': () => editor.copySelection(),
-  'paste': () => editor.pasteClipboard(),
+  'copy': copy,
+  'paste': paste,
   'delete': () => editor.clearSelection(),
+  'fill-fg': () => editor.fillSelection(editor.fgColor),
+  'fill-bg': () => editor.fillSelection(editor.bgColor),
+  'swap-colors': () => { [editor.fgColor, editor.bgColor] = [editor.bgColor, editor.fgColor]; },
+  'default-colors': () => { editor.fgColor = '#000000'; editor.bgColor = '#ffffff'; },
+  'free-transform': () => { editor.setActiveTool('move'); editor.showTransformControls = true; },
   'image-size': () => { modals.imageSizeOpen = true; },
   'canvas-size': () => { modals.canvasSizeOpen = true; },
   'rotate-left': () => editor.rotateCanvas(-90),
@@ -149,6 +209,14 @@ const actions: Record<string, () => unknown> = {
   'add-layer': () => editor.addLayer(),
   'duplicate-layer': () => editor.duplicateLayer(editor.activeLayerId),
   'delete-layer': () => editor.deleteLayer(editor.activeLayerId),
+  'layer-via-copy': () => editor.layerViaCopy(),
+  'group': () => editor.groupLayers(),
+  'ungroup': () => editor.ungroupLayers(),
+  'clipping-mask': () => editor.toggleClipping(),
+  'rasterize': () => editor.rasterizeLayer(),
+  'layer-up': () => editor.moveLayerUp(editor.activeLayerId),
+  'layer-down': () => editor.moveLayerDown(editor.activeLayerId),
+  'edit-layer': () => editLayer(),
   'merge-down': () => editor.mergeDown(),
   'flatten': () => editor.flattenImage(),
   'layer-styles': () => { modals.blendingOptionsLayerId = editor.activeLayerId; modals.blendingOptionsOpen = true; },
@@ -194,6 +262,7 @@ export const actionIds = Object.keys(actions);
 
 export async function runAction(id: string): Promise<void> {
   if (id.startsWith('tool:')) editor.setActiveTool(id.slice(5) as ToolId);
+  else if (id.startsWith('new-adjustment:')) await newAdjustmentLayer(id.slice(15));
   else if (id in effects) modals.effect = id;
   else await actions[id]?.();
 }

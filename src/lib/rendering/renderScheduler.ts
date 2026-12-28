@@ -26,7 +26,3 @@ export function cancelPendingRender(): void {
   }
   dirty = false;
 }
-
-export function isDirty(): boolean {
-  return dirty;
-}

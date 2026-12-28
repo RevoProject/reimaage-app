@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAdjustments, curveFunction, defaultAdjustments, floodFill, gaussianBlur, pixelate, removeBackground, runFilter, twirl } from './pixels';
+import { applyAdjustments, curveFunction, defaultAdjustments, floodFill, gaussianBlur, heal, pixelate, removeBackground, runFilter, similarPixels, twirl } from './pixels';
 
 const px = (...v: number[]) => new Uint8ClampedArray(v);
 const adjust = (color: number[], patch: object) => {
@@ -80,5 +80,28 @@ describe('flood fill', () => {
     expect(out[3]).toBe(0);
     expect(out[12 * 4 + 3]).toBe(255);
     expect(out[6 * 4 + 3]).toBe(255);
+  });
+});
+
+describe('retouching and colour selection', () => {
+  const gray = (values: number[]) => Uint8ClampedArray.from(values.flatMap(v => [v, v, v, 255]));
+
+  it('finds similar pixels that are not connected', () => {
+    expect([...similarPixels(gray([10, 200, 12, 60]), 4, 1, 0, 5)]).toEqual([255, 0, 255, 0]);
+  });
+
+  it('heals with the texture of the source and the light of the surroundings', () => {
+    const w = 40, h = 40, texture = (i: number) => (i % 2 ? 8 : -8);
+    const source = gray(Array.from({ length: w * h }, (_, i) => 60 + texture(i)));
+    const wanted = Array.from({ length: w * h }, (_, i) => 100 + (i % w) * 2 + texture(i));
+    const mask = Uint8Array.from({ length: w * h }, (_, i) => (Math.hypot(i % w - 20, Math.floor(i / w) - 20) < 10 ? 255 : 0));
+    const healed = heal(gray(wanted.map((v, i) => (mask[i] ? 0 : v))), source, mask, w, h);
+    const worst = Math.max(...wanted.map((v, i) => Math.abs(v - healed[i * 4])));
+    expect(worst).toBeLessThanOrEqual(3);
+  });
+
+  it('keeps the source when there is nothing around to adapt to', () => {
+    const source = gray([50, 60, 70, 80]);
+    expect(heal(new Uint8ClampedArray(16), source, new Uint8Array(4).fill(255), 2, 2)).toEqual(source);
   });
 });

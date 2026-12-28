@@ -8,6 +8,7 @@
 import type { Bounds } from '../types/editor';
 import { makeCanvas, touchCanvas } from './rendering/composite';
 import { hexToRgb } from './pixels';
+import { runWorkerJob } from './workers/workerClient';
 
 export interface StrokeOptions {
   /** Canvas that receives the result. */
@@ -61,6 +62,7 @@ export class Stroke {
   private readonly paint: HTMLCanvasElement;
   private last: { x: number; y: number } | null = null;
   private sinceDab = 0;
+  private area: Bounds | null = null;
 
   constructor(options: StrokeOptions) {
     this.o = options;
@@ -108,13 +110,8 @@ export class Stroke {
     ctx.drawImage(patch, left, top);
   }
 
-  private merge(area: Bounds): void {
-    const { target, base } = this.o;
-    const x = Math.max(0, Math.floor(area.x)), y = Math.max(0, Math.floor(area.y));
-    const w = Math.min(target.width, Math.ceil(area.x + area.width)) - x;
-    const h = Math.min(target.height, Math.ceil(area.y + area.height)) - y;
-    if (w <= 0 || h <= 0) return;
-
+  /** Everything painted so far within the selection. */
+  private painted(x: number, y: number, w: number, h: number): HTMLCanvasElement {
     const patch = makeCanvas(w, h);
     const p = patch.getContext('2d')!;
     p.drawImage(this.paint, -x, -y);
@@ -122,6 +119,55 @@ export class Stroke {
       p.globalCompositeOperation = 'destination-in';
       p.drawImage(this.o.selection, -(x + this.o.offsetX), -(y + this.o.offsetY));
     }
+    return patch;
+  }
+
+  /** Healing brush: once the stroke is finished, adapts the copied pixels to the colour and light around them. */
+  async heal(): Promise<void> {
+    const { target, base, clone, offsetX, offsetY } = this.o;
+    if (!this.area || !clone) return;
+    // Some untouched surroundings, because that is where the colour comes from.
+    const x = Math.max(0, this.area.x - 8), y = Math.max(0, this.area.y - 8);
+    const w = Math.min(target.width, this.area.x + this.area.width + 8) - x, h = Math.min(target.height, this.area.y + this.area.height + 8) - y;
+    const pixels = (image: HTMLCanvasElement, dx: number, dy: number) => {
+      const ctx = makeCanvas(w, h).getContext('2d')!;
+      ctx.drawImage(image, dx, dy);
+      return ctx.getImageData(0, 0, w, h).data;
+    };
+    const painted = this.painted(x, y, w, h);
+    const alpha = pixels(painted, 0, 0);
+    const healed = await runWorkerJob<Uint8ClampedArray<ArrayBuffer>>('heal', {
+      target: pixels(base, -x, -y),
+      source: pixels(clone.source, -(x + offsetX - Math.round(clone.dx)), -(y + offsetY - Math.round(clone.dy))),
+      mask: Uint8Array.from({ length: w * h }, (_, i) => alpha[i * 4 + 3]),
+      width: w, height: h,
+    });
+    const patch = makeCanvas(w, h);
+    const p = patch.getContext('2d')!;
+    p.putImageData(new ImageData(healed, w, h), 0, 0);
+    p.globalCompositeOperation = 'destination-in';
+    p.drawImage(painted, 0, 0);
+    const ctx = target.getContext('2d')!;
+    ctx.clearRect(x, y, w, h);
+    ctx.drawImage(base, x, y, w, h, x, y, w, h);
+    ctx.save();
+    ctx.globalAlpha = this.o.opacity / 100;
+    ctx.drawImage(patch, x, y);
+    ctx.restore();
+    touchCanvas(target);
+  }
+
+  private merge(area: Bounds): void {
+    const { target, base } = this.o;
+    const x = Math.max(0, Math.floor(area.x)), y = Math.max(0, Math.floor(area.y));
+    const w = Math.min(target.width, Math.ceil(area.x + area.width)) - x;
+    const h = Math.min(target.height, Math.ceil(area.y + area.height)) - y;
+    if (w <= 0 || h <= 0) return;
+
+    const a = this.area ?? { x, y, width: w, height: h };
+    const left = Math.min(a.x, x), top = Math.min(a.y, y);
+    this.area = { x: left, y: top, width: Math.max(a.x + a.width, x + w) - left, height: Math.max(a.y + a.height, y + h) - top };
+    const patch = this.painted(x, y, w, h);
     const ctx = target.getContext('2d')!;
     ctx.clearRect(x, y, w, h);
     ctx.drawImage(base, x, y, w, h, x, y, w, h);
