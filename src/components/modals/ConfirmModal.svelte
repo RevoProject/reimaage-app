@@ -1,6 +1,6 @@
 <script lang="ts">
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
   function close() { modals.resolveConfirm(false); }
   function confirm() { modals.resolveConfirm(true); }

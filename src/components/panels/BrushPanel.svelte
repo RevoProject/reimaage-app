@@ -1,7 +1,7 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { ui } from '../../stores/ui.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
   interface BrushPreset {
     name: string;
@@ -28,6 +28,7 @@
       brush: {
         ...editor.toolOptions.brush,
         preset: preset.name,
+        shape: preset.shape,
         hardness: preset.hardness,
         opacity: preset.opacity,
         flow: preset.flow,
@@ -56,7 +57,7 @@
     <div class="stroke-preview">
       <svg width="100%" height="40" viewBox="0 0 220 40" preserveAspectRatio="none">
         <defs>
-          <filter id="stroke-blur">
+          <filter id="stroke-blur" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40">
             <feGaussianBlur stdDeviation={getBlur(editor.toolOptions.brush.hardness) * 0.5} />
           </filter>
         </defs>
@@ -74,8 +75,7 @@
     <div class="presets-grid">
       {#each presets as preset}
         <button
-          class="preset-card"
-          class:active={editor.toolOptions.brush.preset === preset.name}
+          class={['preset-card', { active: editor.toolOptions.brush.preset === preset.name }]}
           onclick={() => selectPreset(preset)}
           title={preset.name}
         >

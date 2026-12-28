@@ -1,11 +1,12 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { X, Link, Unlink, Square } from 'lucide-svelte';
+  import { isValidSize } from '../../services/imageUtils';
+  import { X, Link, Unlink, Square } from '@lucide/svelte';
 
   let width = $state(editor.canvas.width);
   let height = $state(editor.canvas.height);
-  let lockAspect = $state(true);
+  let lockAspect = $state(false);
   let aspectRatio = $state(editor.canvas.width / editor.canvas.height);
   let anchor = $state(4);
 
@@ -30,8 +31,11 @@
     if (lockAspect) width = Math.round(v * aspectRatio);
   }
 
+  const valid = $derived(isValidSize(width, height));
+
   function apply() {
-    editor.resizeCanvas(width, height);
+    if (!valid) return;
+    if (width !== editor.canvas.width || height !== editor.canvas.height) editor.resizeCanvas(width, height, anchor);
     modals.canvasSizeOpen = false;
   }
 
@@ -52,24 +56,24 @@
         <div class="field-row">
           <div class="field">
             <label for="cs-width">Width</label>
-            <input id="cs-width" type="number" min="1" max="10000" value={width} oninput={onWidthInput} />
+            <input id="cs-width" type="number" min="1" max="16384" value={width} oninput={onWidthInput} />
           </div>
-          <button class="lock-btn" class:active={lockAspect} onclick={() => lockAspect = !lockAspect}>
+          <button class={['lock-btn', { active: lockAspect }]} onclick={() => lockAspect = !lockAspect}>
             {#if lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
           </button>
           <div class="field">
             <label for="cs-height">Height</label>
-            <input id="cs-height" type="number" min="1" max="10000" value={height} oninput={onHeightInput} />
+            <input id="cs-height" type="number" min="1" max="16384" value={height} oninput={onHeightInput} />
           </div>
         </div>
         <p class="unit">Pixels</p>
         <div class="anchor-section">
-          <label class="anchor-label">Anchor</label>
-          <div class="anchor-grid">
+          <div class="anchor-label" id="canvas-anchor-label">Anchor</div>
+          <div class="anchor-grid" role="group" aria-labelledby="canvas-anchor-label">
             {#each Array(9) as _, i}
               <button
-                class="anchor-cell"
-                class:active={anchor === i}
+                class={['anchor-cell', { active: anchor === i }]}
+                aria-label="Keep the {['top left', 'top', 'top right', 'left', 'center', 'right', 'bottom left', 'bottom', 'bottom right'][i]} in place"
                 onclick={() => anchor = i}
               >
                 {#if anchor === i}
@@ -82,7 +86,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn-cancel" onclick={close}>Cancel</button>
-        <button class="btn-primary" onclick={apply}>Apply</button>
+        <button class="btn-primary" onclick={apply} disabled={!valid}>Apply</button>
       </div>
     </div>
   </div>
@@ -115,5 +119,6 @@
   .btn-cancel { padding: 6px 16px; border-radius: var(--radius-md); background: var(--bg-elevated); color: var(--text-secondary); font-size: 13px; }
   .btn-cancel:hover { background: var(--bg-hover); color: var(--text-primary); }
   .btn-primary { padding: 6px 16px; border-radius: var(--radius-md); background: var(--accent); color: white; font-size: 13px; font-weight: 500; }
+  .btn-primary:disabled { opacity: 0.5; }
   .btn-primary:hover { background: var(--accent-strong); }
 </style>

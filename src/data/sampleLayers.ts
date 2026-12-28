@@ -1,5 +1,6 @@
 import type { Layer } from '../types/editor';
 
+/** Layers of a new or flattened document. */
 export const sampleLayers: Layer[] = [
   {
     id: 'background',

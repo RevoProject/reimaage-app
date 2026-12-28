@@ -6,4 +6,9 @@ const app = mount(App, {
   target: document.getElementById('app')!,
 })
 
+// Lets the editor start without a network connection after the first visit.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(err => console.warn('[ReImaage] Offline mode unavailable:', err))
+}
+
 export default app

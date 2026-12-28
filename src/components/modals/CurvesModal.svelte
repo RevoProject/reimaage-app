@@ -1,43 +1,56 @@
 <script lang="ts">
-  import { editor } from '../../stores/editor.svelte';
+  import { untrack } from 'svelte';
+  import { startAdjustment, type AdjustmentSession } from '../../services/effectSession';
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { curveFunction } from '../../lib/pixels';
+  import { X } from '@lucide/svelte';
 
   let curveCanvas: HTMLCanvasElement | undefined = $state();
-  let points = $state<{ x: number; y: number }[]>([
-    { x: 0, y: 0 },
-    { x: 0.25, y: 0.25 },
-    { x: 0.75, y: 0.75 },
-    { x: 1, y: 1 },
-  ]);
-  let origPoints = $state<string>('');
+  const straight = () => [{ x: 0, y: 0 }, { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.75 }, { x: 1, y: 1 }];
+
+  /** Always sorted by x. */
+  let points = $state.raw<{ x: number; y: number }[]>(straight());
+  let draggingIdx = -1;
   let preview = $state(true);
-  let draggingIdx = $state<number>(-1);
+  let session: AdjustmentSession | null = null;
 
   $effect(() => {
-    if (modals.curvesOpen) {
-      const adj = editor.layers.find(l => l.id === editor.activeLayerId)?.adjustments;
-      if (adj?.curves?.points && adj.curves.points.length > 0) {
-        points = adj.curves.points.map(p => ({ ...p }));
-      } else {
-        points = [{ x: 0, y: 0 }, { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.75 }, { x: 1, y: 1 }];
-      }
-      origPoints = JSON.stringify(points);
+    if (!modals.curvesOpen) return;
+    untrack(() => {
+      session = startAdjustment('Curves');
+      const adj = session.original;
+      points = adj.curves?.points.length ? [...adj.curves.points].sort((a, b) => a.x - b.x) : straight();
       preview = true;
-    }
+    });
+    return () => { session = null; };
   });
 
-  $effect(() => {
-    if (curveCanvas && modals.curvesOpen) {
-      drawCurve();
-    }
-  });
+  const values = () => ({ curves: { points } });
 
-  $effect(() => {
-    if (preview && modals.curvesOpen) {
-      editor.adjustLayer(editor.activeLayerId, 'curves', { points: points.map(p => ({ ...p })) });
-    }
-  });
+  function update() {
+    if (preview) session?.set(values());
+    else session?.reset();
+  }
+
+  function handleOk() {
+    if (!preview) session?.set(values());
+    session?.commit();
+    modals.curvesOpen = false;
+  }
+
+  function handleCancel() {
+    session?.cancel();
+    modals.curvesOpen = false;
+  }
+
+  function close() { handleCancel(); }
+
+  function reset() {
+    points = straight();
+    update();
+  }
+
+  $effect(() => { if (curveCanvas) drawCurve(); });
 
   function drawCurve() {
     if (!curveCanvas) return;
@@ -61,26 +74,16 @@
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w, 0); ctx.stroke();
 
-    const sorted = [...points].sort((a, b) => a.x - b.x);
+    const curve = curveFunction(points);
     ctx.strokeStyle = '#b482ff';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    for (let i = 0; i < sorted.length; i++) {
-      const px = sorted[i].x * w;
-      const py = (1 - sorted[i].y) * h;
-      if (i === 0) ctx.moveTo(px, py);
-      else {
-        const prev = sorted[i - 1];
-        const cpx1 = prev.x * w + (px - prev.x * w) * 0.5;
-        const cpx2 = px - (px - prev.x * w) * 0.5;
-        ctx.bezierCurveTo(cpx1, (1 - prev.y) * h, cpx2, py, px, py);
-      }
-    }
+    for (let x = 0; x <= w; x++) ctx.lineTo(x, (1 - Math.max(0, Math.min(1, curve(x / w)))) * h);
     ctx.stroke();
 
-    for (let i = 0; i < sorted.length; i++) {
-      const px = sorted[i].x * w;
-      const py = (1 - sorted[i].y) * h;
+    for (let i = 0; i < points.length; i++) {
+      const px = points[i].x * w;
+      const py = (1 - points[i].y) * h;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
       ctx.arc(px, py, 4, 0, Math.PI * 2);
@@ -91,57 +94,44 @@
     }
   }
 
+  function position(e: MouseEvent) {
+    const rect = curveCanvas!.getBoundingClientRect();
+    const limit = (v: number) => Math.max(0, Math.min(1, v));
+    return { x: limit((e.clientX - rect.left) / rect.width), y: limit(1 - (e.clientY - rect.top) / rect.height) };
+  }
+
+  const pointAt = (p: { x: number; y: number }) => points.findIndex(q => Math.hypot(p.x - q.x, p.y - q.y) < 0.06);
+
   function onPointerDown(e: PointerEvent) {
-    if (!curveCanvas) return;
-    const rect = curveCanvas.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width);
-    const my = 1 - ((e.clientY - rect.top) / rect.height);
-    
-    const sorted = [...points].sort((a, b) => a.x - b.x);
-    for (let i = 0; i < sorted.length; i++) {
-      const dx = mx - sorted[i].x;
-      const dy = my - sorted[i].y;
-      if (dx * dx + dy * dy < 0.01) {
-        draggingIdx = i;
-        return;
-      }
+    try { curveCanvas?.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
+    const p = position(e);
+    draggingIdx = pointAt(p);
+    if (draggingIdx < 0) {
+      points = [...points, p].sort((a, b) => a.x - b.x);
+      draggingIdx = points.indexOf(p);
+      update();
     }
-    const newPt = { x: mx, y: my };
-    points = [...points, newPt].sort((a, b) => a.x - b.x);
-    draggingIdx = points.findIndex(p => p.x === mx && p.y === my);
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (draggingIdx < 0 || !curveCanvas) return;
-    const rect = curveCanvas.getBoundingClientRect();
-    const mx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const my = Math.max(0, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height)));
-    
-    const sorted = [...points].sort((a, b) => a.x - b.x);
-    sorted[draggingIdx] = { x: mx, y: my };
-    if (draggingIdx === 0) sorted[draggingIdx].x = 0;
-    if (draggingIdx === sorted.length - 1) sorted[draggingIdx].x = 1;
-    points = sorted;
+    if (draggingIdx < 0) return;
+    const p = position(e);
+    const last = points.length - 1;
+    // End points stay at the edges, the others between their neighbours.
+    const x = draggingIdx === 0 ? 0 : draggingIdx === last ? 1
+      : Math.max(points[draggingIdx - 1].x + 0.01, Math.min(points[draggingIdx + 1].x - 0.01, p.x));
+    points = points.map((q, i) => (i === draggingIdx ? { x, y: p.y } : q));
+    update();
   }
 
   function onPointerUp() { draggingIdx = -1; }
 
-  function reset() {
-    points = [{ x: 0, y: 0 }, { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.75 }, { x: 1, y: 1 }];
+  function removePoint(e: MouseEvent) {
+    const i = pointAt(position(e));
+    if (i <= 0 || i === points.length - 1) return;
+    points = points.filter((_, k) => k !== i);
+    update();
   }
-
-  function handleOk() {
-    editor.pushHistory();
-    modals.curvesOpen = false;
-  }
-
-  function handleCancel() {
-    const orig = JSON.parse(origPoints);
-    editor.adjustLayer(editor.activeLayerId, 'curves', { points: orig });
-    modals.curvesOpen = false;
-  }
-
-  function close() { handleCancel(); }
 </script>
 
 {#if modals.curvesOpen}
@@ -157,10 +147,13 @@
             onpointerdown={onPointerDown}
             onpointermove={onPointerMove}
             onpointerup={onPointerUp}
-            onpointerleave={onPointerUp}></canvas>
+            onpointercancel={onPointerUp}
+            ondblclick={removePoint}
+            title="Click to add a point, double-click to remove it"
+            style="touch-action:none"></canvas>
         </div>
         <label class="checkbox-label">
-          <input type="checkbox" bind:checked={preview} />
+          <input type="checkbox" checked={preview} onchange={(e) => { preview = e.currentTarget.checked; update(); }} />
           Preview
         </label>
       </div>

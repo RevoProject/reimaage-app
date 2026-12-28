@@ -1,38 +1,72 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { put, readAll, removeAsset } from '../../lib/persistence/library';
   import { ui } from '../../stores/ui.svelte';
-  import { openImageFile } from '../../services/fileService';
+  import { editor } from '../../stores/editor.svelte';
+  import { IMAGE_TYPES, pickFile, readImage } from '../../services/fileService';
+  import type { Asset } from '../../types/editor';
   import AssetThumbnail from '../editor/AssetThumbnail.svelte';
-  import { Plus, X } from 'lucide-svelte';
+  import { Plus, X } from '@lucide/svelte';
 
-  let assets = $state<Array<{ id: string; name: string; thumbnail: string; width: number; height: number }>>([]);
+  let assets = $state.raw<Asset[]>([]);
+  const visibleAssets = $derived(ui.activeAssetTab === 'Favorites' ? assets.filter(a => a.favorite) : assets);
+
+  onMount(async () => {
+    try {
+      const stored = await readAll('assets');
+      const loaded = await Promise.allSettled(stored.map(async ({ id, file, favorite }) => ({ id, file, favorite, ...(await readImage(file)) })));
+      // Images added while the stored ones were loading stay at the end.
+      assets = [...loaded.flatMap(r => (r.status === 'fulfilled' ? [r.value] : [])), ...assets];
+    } catch (err) {
+      console.warn('[ReImaage] Stored images unavailable:', err);
+    }
+  });
+
+  function store({ id, file, favorite }: Asset) {
+    put('assets', { id, file, favorite }).catch(err => {
+      console.warn('[ReImaage] Image not stored:', err);
+      ui.notify(`"${file.name}" could not be stored and will be gone after you close the page.`, 'info');
+    });
+  }
 
   async function addImage() {
-    const img = await openImageFile();
-    if (img) {
-      assets = [...assets, {
-        id: `asset-${Date.now()}`,
-        name: img.name,
-        thumbnail: img.canvas.toDataURL('image/png'),
-        width: img.width,
-        height: img.height,
-      }];
+    const file = await pickFile(IMAGE_TYPES);
+    if (!file) return;
+    try {
+      const asset = { id: `asset-${Date.now()}`, file, favorite: ui.activeAssetTab === 'Favorites', ...(await readImage(file)) };
+      assets = [...assets, asset];
+      store(asset);
+    } catch (err) {
+      console.error(err);
+      ui.notify(`Could not read "${file.name}".`, 'error');
     }
+  }
+
+  function toggleFavorite(asset: Asset) {
+    const changed = { ...asset, favorite: !asset.favorite };
+    assets = assets.map(a => (a.id === asset.id ? changed : a));
+    store(changed);
+  }
+
+  function remove(id: string) {
+    assets = assets.filter(a => a.id !== id);
+    removeAsset(id).catch(err => console.warn('[ReImaage] Image not removed from storage:', err));
   }
 </script>
 
 {#if ui.bottomBarOpen}
   <div class="bottom-bar">
     <div class="bottom-tabs">
-      <button class="tab-btn" class:active={ui.activeAssetTab === 'Project'} onclick={() => { ui.activeAssetTab = 'Project'; }}>Project</button>
-      <button class="tab-btn" class:active={ui.activeAssetTab === 'Favorites'} onclick={() => { ui.activeAssetTab = 'Favorites'; }}>Favorites</button>
+      <button class={['tab-btn', { active: ui.activeAssetTab === 'Project' }]} onclick={() => { ui.activeAssetTab = 'Project'; }}>Project</button>
+      <button class={['tab-btn', { active: ui.activeAssetTab === 'Favorites' }]} onclick={() => { ui.activeAssetTab = 'Favorites'; }}>Favorites</button>
       <button class="close-btn" onclick={() => ui.toggleBottomBar()} title="Close Bottom Bar">
         <X size={14} />
       </button>
     </div>
 
     <div class="assets-strip">
-      {#each assets as asset (asset.id)}
-        <AssetThumbnail {asset} />
+      {#each visibleAssets as asset (asset.id)}
+        <AssetThumbnail {asset} onadd={() => editor.addImageLayer(asset.canvas, asset.name)} onfavorite={() => toggleFavorite(asset)} onremove={() => remove(asset.id)} />
       {/each}
       <button class="add-asset" onclick={addImage}>
         <Plus size={24} />

@@ -1,37 +1,75 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
+  import { untrack } from 'svelte';
+  import { startAdjustment, type AdjustmentSession } from '../../services/effectSession';
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { makeCanvas } from '../../lib/rendering/composite';
+  import { X } from '@lucide/svelte';
 
   let inputBlack = $state(0);
   let inputMid = $state(128);
   let inputWhite = $state(255);
-  let preview = $state(true);
-  
-  let origBlack = $state(0);
-  let origMid = $state(128);
-  let origWhite = $state(255);
   let histCanvas: HTMLCanvasElement | undefined = $state();
 
-  $effect(() => {
-    if (modals.levelsOpen) {
-      const adj = editor.layers.find(l => l.id === editor.activeLayerId)?.adjustments;
-      const levels = adj?.levels;
-      inputBlack = levels?.inputBlack ?? 0;
-      inputMid = levels?.inputMid ?? 128;
-      inputWhite = levels?.inputWhite ?? 255;
-      origBlack = inputBlack;
-      origMid = inputMid;
-      origWhite = inputWhite;
-      preview = true;
-    }
-  });
+  let preview = $state(true);
+  let session: AdjustmentSession | null = null;
 
   $effect(() => {
-    if (histCanvas && modals.levelsOpen) {
-      drawHistogram(histCanvas);
-    }
+    if (!modals.levelsOpen) return;
+    untrack(() => {
+      session = startAdjustment('Levels');
+      const adj = session.original;
+      inputBlack = adj.levels?.inputBlack ?? 0;
+      inputMid = adj.levels?.inputMid ?? 128;
+      inputWhite = adj.levels?.inputWhite ?? 255;
+      preview = true;
+    });
+    return () => { session = null; };
   });
+
+  const values = () => ({ levels: { inputBlack, inputMid, inputWhite } });
+
+  function update() {
+    if (preview) session?.set(values());
+    else session?.reset();
+  }
+
+  function handleOk() {
+    if (!preview) session?.set(values());
+    session?.commit();
+    modals.levelsOpen = false;
+  }
+
+  function handleCancel() {
+    session?.cancel();
+    modals.levelsOpen = false;
+  }
+
+  function close() { handleCancel(); }
+
+  function reset() { inputBlack = 0; inputMid = 128; inputWhite = 255; update(); }
+
+  function setBlack(value: number) { inputBlack = Math.min(value, inputWhite - 1); update(); }
+  function setMid(value: number) { inputMid = value; update(); }
+  function setWhite(value: number) { inputWhite = Math.max(value, inputBlack + 1); update(); }
+
+  /** Brightness distribution of the layer's own pixels; does not change while the dialog is open. */
+  const histogram = $derived.by(() => {
+    const source = modals.levelsOpen ? editor.getLayerCanvas(editor.activeLayerId) : undefined;
+    const hist = new Array<number>(256).fill(0);
+    if (!source) return hist;
+    const scale = Math.min(1, 512 / Math.max(source.width, source.height));
+    const sample = makeCanvas(source.width * scale, source.height * scale);
+    const ctx = sample.getContext('2d')!;
+    ctx.drawImage(source, 0, 0, sample.width, sample.height);
+    const d = ctx.getImageData(0, 0, sample.width, sample.height).data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] > 0) hist[Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])]++;
+    }
+    return hist;
+  });
+
+  $effect(() => { if (histCanvas) drawHistogram(histCanvas); });
 
   function drawHistogram(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -40,79 +78,23 @@
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
     
-    const activeCanvas = editor.getLayerCanvas(editor.activeLayerId);
-    if (!activeCanvas) return;
-    
-    const srcCtx = activeCanvas.getContext('2d');
-    if (!srcCtx) return;
-    
-    try {
-      const imgData = srcCtx.getImageData(0, 0, Math.min(activeCanvas.width, 400), Math.min(activeCanvas.height, 300));
-      const d = imgData.data;
-      const hist = new Array(256).fill(0);
-      for (let i = 0; i < d.length; i += 4) {
-        const lum = Math.round(0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]);
-        hist[lum]++;
-      }
-      const max = Math.max(...hist, 1);
-      
-      ctx.fillStyle = '#666';
-      for (let i = 0; i < 256; i++) {
-        const barH = (hist[i] / max) * (h - 4);
-        const x = (i / 255) * w;
-        ctx.fillRect(x, h - barH, Math.max(1, w / 256), barH);
-      }
-      
-      const bx = (inputBlack / 255) * w;
-      const mx = (inputMid / 255) * w;
-      const wx = (inputWhite / 255) * w;
-      
-      ctx.fillStyle = '#000';
-      ctx.beginPath();
-      ctx.moveTo(bx, h); ctx.lineTo(bx - 4, h - 6); ctx.lineTo(bx + 4, h - 6); ctx.fill();
-      ctx.fillStyle = '#888';
-      ctx.beginPath();
-      ctx.moveTo(mx, h); ctx.lineTo(mx - 4, h - 6); ctx.lineTo(mx + 4, h - 6); ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.moveTo(wx, h); ctx.lineTo(wx - 4, h - 6); ctx.lineTo(wx + 4, h - 6); ctx.fill();
-    } catch {}
-  }
-
-  $effect(() => {
-    if (preview && modals.levelsOpen) {
-      applyLevels();
-    } else if (!preview && modals.levelsOpen) {
-      resetLevels();
+    const max = Math.max(...histogram, 1);
+    ctx.fillStyle = '#666';
+    for (let i = 0; i < 256; i++) {
+      const barH = (histogram[i] / max) * (h - 4);
+      ctx.fillRect((i / 255) * w, h - barH, Math.max(1, w / 256), barH);
     }
-  });
 
-  function applyLevels() {
-    editor.adjustLayer(editor.activeLayerId, 'levels', {
-      inputBlack, inputMid, inputWhite,
-    });
+    const marker = (value: number, color: string) => {
+      const x = (value / 255) * w;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x, h); ctx.lineTo(x - 4, h - 6); ctx.lineTo(x + 4, h - 6); ctx.fill();
+    };
+    marker(inputBlack, '#000');
+    marker(inputBlack + (inputMid / 256) * (inputWhite - inputBlack), '#888');
+    marker(inputWhite, '#fff');
   }
-
-  function resetLevels() {
-    editor.adjustLayer(editor.activeLayerId, 'levels', {
-      inputBlack: origBlack, inputMid: origMid, inputWhite: origWhite,
-    });
-  }
-
-  function handleOk() {
-    editor.pushHistory();
-    modals.levelsOpen = false;
-  }
-
-  function handleCancel() {
-    editor.adjustLayer(editor.activeLayerId, 'levels', {
-      inputBlack: origBlack, inputMid: origMid, inputWhite: origWhite,
-    });
-    modals.levelsOpen = false;
-  }
-
-  function close() { handleCancel(); }
-  function reset() { inputBlack = 0; inputMid = 128; inputWhite = 255; }
 </script>
 
 {#if modals.levelsOpen}
@@ -127,22 +109,22 @@
           <canvas bind:this={histCanvas} width={240} height={80}></canvas>
         </div>
         <div class="field">
-          <label>Black Point: <span class="val">{inputBlack}</span></label>
-          <input type="range" min="0" max="254" value={inputBlack}
-            oninput={(e) => inputBlack = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="levels-black">Black Point: <span class="val">{inputBlack}</span></label>
+          <input id="levels-black" type="range" min="0" max="254" value={inputBlack}
+            oninput={(e) => { setBlack(parseInt(e.currentTarget.value)); e.currentTarget.value = String(inputBlack); }} />
         </div>
         <div class="field">
-          <label>Midtone (Gamma): <span class="val">{inputMid}</span></label>
-          <input type="range" min="1" max="255" value={inputMid}
-            oninput={(e) => inputMid = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="levels-mid">Midtone (Gamma): <span class="val">{inputMid}</span></label>
+          <input id="levels-mid" type="range" min="1" max="255" value={inputMid}
+            oninput={(e) => { setMid(parseInt(e.currentTarget.value)); e.currentTarget.value = String(inputMid); }} />
         </div>
         <div class="field">
-          <label>White Point: <span class="val">{inputWhite}</span></label>
-          <input type="range" min="1" max="255" value={inputWhite}
-            oninput={(e) => inputWhite = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="levels-white">White Point: <span class="val">{inputWhite}</span></label>
+          <input id="levels-white" type="range" min="1" max="255" value={inputWhite}
+            oninput={(e) => { setWhite(parseInt(e.currentTarget.value)); e.currentTarget.value = String(inputWhite); }} />
         </div>
         <label class="checkbox-label">
-          <input type="checkbox" bind:checked={preview} />
+          <input type="checkbox" checked={preview} onchange={(e) => { preview = e.currentTarget.checked; update(); }} />
           Preview
         </label>
       </div>

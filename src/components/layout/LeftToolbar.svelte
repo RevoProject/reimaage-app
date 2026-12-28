@@ -6,13 +6,13 @@
   import {
     Move, SquareDashedBottom, Lasso, WandSparkles, Crop,
     Pipette, Paintbrush, Eraser, Stamp, Type, Pentagon,
-    Hand, ZoomIn, ChevronDown, Circle, RectangleHorizontal, Minus
-  } from 'lucide-svelte';
+    Hand, ZoomIn, Bandage, Blend, PaintBucket, ChevronDown, Circle, RectangleHorizontal, Minus
+  } from '@lucide/svelte';
 
   const iconMap: Record<string, any> = {
     Move, SquareDashedBottom, Lasso, WandSparkles, Crop,
     Pipette, Paintbrush, Eraser, Stamp, Type, Pentagon,
-    Hand, ZoomIn,
+    Hand, ZoomIn, Bandage, Blend, PaintBucket,
   };
 
   const marqueeIcon = $derived(
@@ -24,6 +24,10 @@
     editor.toolOptions.shape.shapeType === 'line' ? Minus : Pentagon
   );
 
+  function focusSearch() {
+    document.querySelector<HTMLInputElement>('.command-search input')?.focus();
+  }
+
   function selectTool(id: ToolId) {
     editor.setActiveTool(id);
   }
@@ -32,18 +36,17 @@
 <aside class="toolbar">
   <div class="tools-list">
     {#each tools as tool}
-      {@const Icon = iconMap[tool.icon]}
+      {const Icon = $derived(iconMap[tool.icon])}
       <button
-        class="tool-btn"
-        class:active={editor.activeTool === tool.id}
+        class={['tool-btn', { active: editor.activeTool === tool.id }]}
         onclick={() => selectTool(tool.id)}
         title="{tool.label}{tool.shortcut ? ` (${tool.shortcut})` : ''}"
       >
         {#if tool.id === 'marquee'}
-          {@const MarqueeIcon = marqueeIcon}
+          {const MarqueeIcon = $derived(marqueeIcon)}
           <MarqueeIcon size={18} strokeWidth={1.5} />
         {:else if tool.id === 'shape'}
-          {@const ShapeIcon = shapeIcon}
+          {const ShapeIcon = $derived(shapeIcon)}
           <ShapeIcon size={18} strokeWidth={1.5} />
         {:else if Icon}
           <Icon size={18} strokeWidth={1.5} />
@@ -61,7 +64,7 @@
         </div>
       </div>
     </div>
-    <button class="tool-btn" title="More tools">
+    <button class="tool-btn" title="Find any function (Ctrl+K)" onclick={focusSearch}>
       <ChevronDown size={16} strokeWidth={1.5} />
     </button>
   </div>

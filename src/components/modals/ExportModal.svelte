@@ -1,11 +1,14 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { exportCanvas, estimateFileSize } from '../../services/exportService';
-  import { X, Link, Unlink } from 'lucide-svelte';
+  import { runAction } from '../../services/actions';
+  import { exportCanvas, exportDocument, exportFormats, estimateFileSize, type ExportFormat } from '../../services/exportService';
+  import { ui } from '../../stores/ui.svelte';
+  import { isValidSize } from '../../services/imageUtils';
+  import { X, Link, Unlink } from '@lucide/svelte';
 
   let filename = $state('export');
-  let format = $state<'png' | 'jpeg' | 'webp'>('png');
+  let format = $state<ExportFormat>('png');
   let width = $state(editor.canvas.width);
   let height = $state(editor.canvas.height);
   let quality = $state(92);
@@ -38,17 +41,14 @@
 
   async function doExport() {
     if (exporting) return;
-    if (!editor.mainCanvas) {
-      alert('No canvas available for export');
-      return;
-    }
     exporting = true;
     try {
-      await exportCanvas(editor.mainCanvas, { filename, format, width, height, quality, maintainAspect: lockAspect });
+      await exportCanvas(exportDocument(), { filename, format, width, height, quality, maintainAspect: lockAspect });
       modals.exportOpen = false;
+      ui.notify('Image exported.', 'success');
     } catch (err) {
       console.error('Export failed:', err);
-      alert('Export failed. Please try again.');
+      ui.notify(err instanceof Error ? `Export failed: ${err.message}.` : 'Export failed.', 'error');
     } finally {
       exporting = false;
     }
@@ -73,46 +73,38 @@
           <!-- svelte-ignore a11y_label_has_associated_control -->
           <label id="fmt-label">Format</label>
           <div class="format-row">
-            <button class="fmt-btn" class:active={format === 'png'} onclick={() => format = 'png'}>PNG</button>
-            <button class="fmt-btn" class:active={format === 'jpeg'} onclick={() => format = 'jpeg'}>JPG</button>
-            <button class="fmt-btn" class:active={format === 'webp'} onclick={() => format = 'webp'}>WebP</button>
+            {#each Object.entries(exportFormats) as [id, f]}
+              <button class={['fmt-btn', { active: format === id }]} onclick={() => format = id as ExportFormat}>{f.label}</button>
+            {/each}
+            <button class="fmt-btn" title="With layers, in full size" onclick={() => { close(); runAction('export-psd'); }}>PSD</button>
           </div>
         </div>
         <div class="field-row">
           <div class="field">
             <label for="ex-width">Width</label>
-            <input id="ex-width" type="number" min="1" max="10000" value={width} oninput={onWidthInput} />
+            <input id="ex-width" type="number" min="1" max="16384" value={width} oninput={onWidthInput} />
           </div>
-          <button class="lock-btn" class:active={lockAspect} onclick={() => lockAspect = !lockAspect}>
+          <button class={['lock-btn', { active: lockAspect }]} onclick={() => lockAspect = !lockAspect}>
             {#if lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
           </button>
           <div class="field">
             <label for="ex-height">Height</label>
-            <input id="ex-height" type="number" min="1" max="10000" value={height} oninput={onHeightInput} />
+            <input id="ex-height" type="number" min="1" max="16384" value={height} oninput={onHeightInput} />
           </div>
         </div>
-        {#if format === 'jpeg'}
+        {#if exportFormats[format].lossy}
           <div class="field">
             <label for="ex-quality">Quality: {quality}%</label>
             <input id="ex-quality" type="range" min="1" max="100" value={quality}
               oninput={(e) => quality = parseInt((e.target as HTMLInputElement).value)} />
           </div>
-          <p class="format-info">JPG export uses lossy compression. Higher quality = larger file.</p>
-        {:else if format === 'webp'}
-          <div class="field">
-            <label for="ex-quality">Quality: {quality}%</label>
-            <input id="ex-quality" type="range" min="1" max="100" value={quality}
-              oninput={(e) => quality = parseInt((e.target as HTMLInputElement).value)} />
-          </div>
-          <p class="format-info">WebP export uses lossy compression. Supports transparency.</p>
-        {:else}
-          <p class="format-info">PNG export is lossless and preserves transparency.</p>
         {/if}
+        <p class="format-info">{exportFormats[format].info}</p>
         <p class="est-size">Estimated size: ~{estimatedSize}</p>
       </div>
       <div class="modal-footer">
         <button class="btn-cancel" onclick={close}>Cancel</button>
-        <button class="btn-primary" onclick={doExport} disabled={exporting}>
+        <button class="btn-primary" onclick={doExport} disabled={exporting || !isValidSize(width, height)}>
           {#if exporting}Exporting...{:else}Export{/if}
         </button>
       </div>
@@ -137,7 +129,7 @@
   .field-row .field { flex: 1; }
   .lock-btn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: var(--bg-elevated); border: 1px solid var(--border); font-size: 14px; margin-bottom: 1px; }
   .lock-btn.active { border-color: var(--accent); }
-  .format-row { display: flex; gap: 6px; }
+  .format-row { display: flex; flex-wrap: wrap; gap: 6px; }
   .fmt-btn { padding: 6px 16px; border-radius: var(--radius-md); background: var(--bg-elevated); border: 1px solid var(--border); font-size: 12px; color: var(--text-secondary); }
   .fmt-btn.active { background: var(--accent); color: white; border-color: var(--accent); }
   .format-info { font-size: 11px; color: var(--text-muted); }
@@ -151,7 +143,6 @@
     .modal { width: calc(100vw - 24px); }
     .modal-body { padding: 12px 16px; }
     .field input[type="text"], .field input[type="number"] { min-height: 44px; font-size: 16px; }
-    .format-row { flex-wrap: wrap; }
     .fmt-btn { flex: 1; min-height: 44px; }
   }
 </style>

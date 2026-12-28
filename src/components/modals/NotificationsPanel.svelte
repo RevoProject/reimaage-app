@@ -1,27 +1,7 @@
 <script lang="ts">
   import { ui } from '../../stores/ui.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { Check, Info, X, AlertCircle } from 'lucide-svelte';
-
-  let timers = $state<Map<number, ReturnType<typeof setTimeout>>>(new Map());
-
-  $effect(() => {
-    for (const n of ui.notifications) {
-      if (!timers.has(n.id)) {
-        const t = setTimeout(() => {
-          ui.dismissNotification(n.id);
-          timers.delete(n.id);
-        }, 5000);
-        timers.set(n.id, t);
-      }
-    }
-  });
-
-  function dismiss(id: number) {
-    const t = timers.get(id);
-    if (t) { clearTimeout(t); timers.delete(id); }
-    ui.dismissNotification(id);
-  }
+  import { Check, Info, X, AlertCircle } from '@lucide/svelte';
 
   function closePanel() {
     modals.notificationsOpen = false;
@@ -30,7 +10,7 @@
 
 {#if modals.notificationsOpen}
   <div class="panel-overlay" onclick={closePanel} role="presentation"></div>
-  <div class="notifications-panel" role="dialog" aria-label="Notifications">
+  <div class="notifications-panel" role="dialog" aria-label="Notifications" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') closePanel(); }}>
     <div class="panel-header">
       <span class="panel-title">Notifications</span>
       <button class="close-btn" onclick={closePanel}><X size={14} /></button>
@@ -40,7 +20,7 @@
         <p class="empty">No notifications</p>
       {:else}
         {#each ui.notifications as n (n.id)}
-          <div class="notification-item" class:success={n.type === 'success'} class:error={n.type === 'error'} class:info={n.type === 'info'}>
+          <div class={['notification-item', { success: n.type === 'success', error: n.type === 'error', info: n.type === 'info' }]}>
             <div class="notif-icon">
               {#if n.type === 'success'}
                 <Check size={14} />
@@ -51,7 +31,7 @@
               {/if}
             </div>
             <span class="notif-message">{n.message}</span>
-            <button class="notif-dismiss" onclick={() => dismiss(n.id)}><X size={12} /></button>
+            <button class="notif-dismiss" onclick={() => ui.dismissNotification(n.id)}><X size={12} /></button>
           </div>
         {/each}
       {/if}
@@ -66,6 +46,7 @@
     top: var(--topbar-height, 40px);
     right: 12px;
     width: 320px;
+    max-width: calc(100vw - 24px);
     max-height: 400px;
     background: var(--bg-panel);
     border: 1px solid var(--border);

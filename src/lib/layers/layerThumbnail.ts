@@ -1,18 +1,22 @@
-export function generateLayerThumbnail(
-  sourceCanvas: HTMLCanvasElement,
-  maxWidth: number = 64,
-  maxHeight: number = 64
-): string {
-  const scale = Math.min(maxWidth / sourceCanvas.width, maxHeight / sourceCanvas.height);
-  const w = Math.max(1, Math.round(sourceCanvas.width * scale));
-  const h = Math.max(1, Math.round(sourceCanvas.height * scale));
+import type { Layer } from '../../types/editor';
 
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  if (!ctx) return '';
+const CHECK = 4;
 
-  ctx.drawImage(sourceCanvas, 0, 0, w, h);
-  return c.toDataURL('image/png');
+/** Small picture of a layer at its place in the document, on a checkerboard. */
+export function drawLayerThumbnail(target: HTMLCanvasElement, layer: Layer, source: HTMLCanvasElement | undefined, docWidth: number, docHeight: number): void {
+  const ctx = target.getContext('2d')!;
+  const { width, height } = target;
+  ctx.resetTransform();
+  for (let y = 0; y < height; y += CHECK) {
+    for (let x = 0; x < width; x += CHECK) {
+      ctx.fillStyle = (x + y) / CHECK % 2 === 0 ? '#555' : '#444';
+      ctx.fillRect(x, y, CHECK, CHECK);
+    }
+  }
+  if (!source) return;
+  const scale = Math.min(width / docWidth, height / docHeight);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate((width - docWidth * scale) / 2, (height - docHeight * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.drawImage(source, layer.x, layer.y);
 }

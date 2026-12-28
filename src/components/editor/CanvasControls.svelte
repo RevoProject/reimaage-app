@@ -1,6 +1,6 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
-  import { Hand, ZoomIn, ZoomOut, Maximize } from 'lucide-svelte';
+  import { Hand, ZoomIn, ZoomOut, Maximize } from '@lucide/svelte';
 
   const allZoomPresets = [25, 50, 100, 200, 400, 800, 1600, 3200];
 
@@ -15,7 +15,7 @@
 </script>
 
 <div class="canvas-controls" bind:clientWidth={containerWidth}>
-  <button class="ctrl-btn" onclick={() => editor.setActiveTool('hand')} class:active={editor.activeTool === 'hand'} title="Hand tool (H)">
+  <button class={['ctrl-btn', { active: editor.activeTool === 'hand' }]} onclick={() => editor.setActiveTool('hand')} title="Hand tool (H)">
     <Hand size={14} />
   </button>
   <button class="ctrl-btn" onclick={() => editor.zoomOut()} title="Zoom out">
@@ -23,10 +23,12 @@
   </button>
   <input
     type="range"
-    min="1"
-    max="3200"
-    value={editor.canvas.zoom}
-    oninput={(e) => editor.setZoom(parseInt((e.target as HTMLInputElement).value))}
+    min="0"
+    max={Math.log(3200)}
+    step="0.01"
+    aria-label="Zoom"
+    value={Math.log(editor.canvas.zoom)}
+    oninput={(e) => editor.zoomAt(Math.exp(parseFloat(e.currentTarget.value)), 0, 0)}
     class="zoom-slider"
     title="Zoom: {Math.round(editor.canvas.zoom)}%"
   />
@@ -38,8 +40,7 @@
   </button>
   {#each visiblePresets as preset}
     <button
-      class="ctrl-btn text-btn"
-      class:active={Math.abs(editor.canvas.zoom - preset) < 1}
+      class={['ctrl-btn text-btn', { active: Math.abs(editor.canvas.zoom - preset) < 1 }]}
       onclick={() => editor.setZoomPreset(preset)}
       title="Zoom {preset}%"
     >

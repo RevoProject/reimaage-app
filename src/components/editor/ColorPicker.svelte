@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
-  let { value = '#ffffff', onchange = (_v: string) => {}, label = '' } = $props<{
+  let { value = '#ffffff', onchange = (_v: string) => {}, label = '' }: {
     value: string;
     onchange?: (v: string) => void;
     label?: string;
-  }>();
+  } = $props();
 
   let open = $state(false);
-  let hexInput = $state(value ?? '#ffffff');
+  let hexInput = $state('#ffffff');
   let triggerEl: HTMLButtonElement | undefined = $state();
   let popupPos = $state({ top: 0, left: 0 });
 
@@ -102,7 +102,7 @@
     </div>
     <div class="cp-presets">
       {#each presetColors as c}
-        <button class="cp-preset" class:active={value === c} style="background:{c}" onclick={() => selectColor(c)} title={c}></button>
+        <button class={['cp-preset', { active: value === c }]} style="background:{c}" onclick={() => selectColor(c)} title={c}></button>
       {/each}
     </div>
     <div class="cp-hex-row">

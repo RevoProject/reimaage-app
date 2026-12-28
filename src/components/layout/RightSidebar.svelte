@@ -5,7 +5,7 @@
   import AdjustmentsPanel from '../panels/AdjustmentsPanel.svelte';
   import LayersPanel from '../panels/LayersPanel.svelte';
   import HistoryPanel from '../panels/HistoryPanel.svelte';
-  import { PanelRightClose } from 'lucide-svelte';
+  import { PanelRightClose } from '@lucide/svelte';
 </script>
 
 {#if ui.rightSidebarOpen}

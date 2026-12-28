@@ -10,16 +10,10 @@ function createModalState() {
   let brightnessOpen = $state(false);
   let levelsOpen = $state(false);
   let curvesOpen = $state(false);
-  let exposureOpen = $state(false);
-  let vibranceOpen = $state(false);
   let hueSatOpen = $state(false);
-  let colorBalanceOpen = $state(false);
-  let bwOpen = $state(false);
-  let photoFilterOpen = $state(false);
 
-  let gaussianBlurOpen = $state(false);
-  let unsharpMaskOpen = $state(false);
-  let reduceNoiseOpen = $state(false);
+  /** Id of the open slider dialog, see data/effects.ts. */
+  let effect = $state<string | null>(null);
 
   let blendingOptionsOpen = $state(false);
   let layerStyleId = $state<string | null>(null);
@@ -33,8 +27,6 @@ function createModalState() {
   let alertResolve = $state<(() => void) | null>(null);
 
   let notificationsOpen = $state(false);
-
-  let psdExportOpen = $state(false);
 
   let recoveryOpen = $state(false);
   let recoveryData = $state('');
@@ -70,25 +62,11 @@ function createModalState() {
     set levelsOpen(v: boolean) { levelsOpen = v; },
     get curvesOpen() { return curvesOpen; },
     set curvesOpen(v: boolean) { curvesOpen = v; },
-    get exposureOpen() { return exposureOpen; },
-    set exposureOpen(v: boolean) { exposureOpen = v; },
-    get vibranceOpen() { return vibranceOpen; },
-    set vibranceOpen(v: boolean) { vibranceOpen = v; },
     get hueSatOpen() { return hueSatOpen; },
     set hueSatOpen(v: boolean) { hueSatOpen = v; },
-    get colorBalanceOpen() { return colorBalanceOpen; },
-    set colorBalanceOpen(v: boolean) { colorBalanceOpen = v; },
-    get bwOpen() { return bwOpen; },
-    set bwOpen(v: boolean) { bwOpen = v; },
-    get photoFilterOpen() { return photoFilterOpen; },
-    set photoFilterOpen(v: boolean) { photoFilterOpen = v; },
 
-    get gaussianBlurOpen() { return gaussianBlurOpen; },
-    set gaussianBlurOpen(v: boolean) { gaussianBlurOpen = v; },
-    get unsharpMaskOpen() { return unsharpMaskOpen; },
-    set unsharpMaskOpen(v: boolean) { unsharpMaskOpen = v; },
-    get reduceNoiseOpen() { return reduceNoiseOpen; },
-    set reduceNoiseOpen(v: boolean) { reduceNoiseOpen = v; },
+    get effect() { return effect; },
+    set effect(v: string | null) { effect = v; },
 
     get blendingOptionsOpen() { return blendingOptionsOpen; },
     set blendingOptionsOpen(v: boolean) { blendingOptionsOpen = v; },
@@ -113,9 +91,6 @@ function createModalState() {
 
     get notificationsOpen() { return notificationsOpen; },
     set notificationsOpen(v: boolean) { notificationsOpen = v; },
-
-    get psdExportOpen() { return psdExportOpen; },
-    set psdExportOpen(v: boolean) { psdExportOpen = v; },
 
     get recoveryOpen() { return recoveryOpen; },
     set recoveryOpen(v: boolean) { recoveryOpen = v; },
@@ -191,21 +166,13 @@ function createModalState() {
       brightnessOpen = false;
       levelsOpen = false;
       curvesOpen = false;
-      exposureOpen = false;
-      vibranceOpen = false;
       hueSatOpen = false;
-      colorBalanceOpen = false;
-      bwOpen = false;
-      photoFilterOpen = false;
-      gaussianBlurOpen = false;
-      unsharpMaskOpen = false;
-      reduceNoiseOpen = false;
+      effect = null;
       blendingOptionsOpen = false;
       layerStyleId = null;
       confirmOpen = false;
       alertOpen = false;
       notificationsOpen = false;
-      psdExportOpen = false;
       recoveryOpen = false;
       recoveryData = '';
       inputOpen = false;

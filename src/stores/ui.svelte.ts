@@ -18,6 +18,11 @@ function createUiState() {
   let pixelGridOn = $state(false);
 
   let notifications = $state<Array<{id: number, message: string, type: 'info'|'success'|'error'}>>([]);
+  /** Notifications still shown on screen; the bell keeps the full list. */
+  let toastIds = $state<number[]>([]);
+  let nextNotificationId = 1;
+  /** Which colour channels the canvas shows. Affects the view only, never the image. */
+  let channels = $state({ red: true, green: true, blue: true });
 
   return {
     get quickActionsOpen() { return quickActionsOpen; },
@@ -70,12 +75,20 @@ function createUiState() {
       mobileBrushOpen = false;
       activeQuickAction = null;
     },
-    addNotification(message: string, type: 'info' | 'success' | 'error') {
-      const id = Date.now();
-      notifications = [...notifications, { id, message, type }];
+    get channels() { return channels; },
+    set channels(v: { red: boolean; green: boolean; blue: boolean }) { channels = v; },
+    get toasts() { return notifications.filter(n => toastIds.includes(n.id)); },
+    notify(message: string, type: 'info' | 'success' | 'error' = 'info') {
+      // Repeating the same action must not stack up identical messages.
+      notifications = notifications.filter(n => !(n.message === message && toastIds.includes(n.id)));
+      const id = nextNotificationId++;
+      notifications = [...notifications.slice(-49), { id, message, type }];
+      toastIds = [...toastIds, id].slice(-3);
+      setTimeout(() => { toastIds = toastIds.filter(t => t !== id); }, type === 'error' ? 8000 : 4000);
     },
     dismissNotification(id: number) {
       notifications = notifications.filter(n => n.id !== id);
+      toastIds = toastIds.filter(t => t !== id);
     },
   };
 }

@@ -1,4 +1,4 @@
-export type WorkerJobType = 'flood-fill' | 'feather-mask' | 'expand-mask' | 'contract-mask' | 'thumbnail';
+export type WorkerJobType = 'flood-fill' | 'filter' | 'heal';
 
 export interface WorkerJob {
   id: string;

@@ -1,20 +1,20 @@
 <script lang="ts">
   import { ui } from '../../stores/ui.svelte';
-  import { X, Info, CheckCircle, AlertCircle } from 'lucide-svelte';
+  import { X, Info, CheckCircle, AlertCircle } from '@lucide/svelte';
 
   const iconMap: Record<string, any> = { info: Info, success: CheckCircle, error: AlertCircle };
 </script>
 
-{#if ui.notifications.length > 0}
-  <div class="notif-panel">
-    {#each ui.notifications as n}
-      {@const Icon = iconMap[n.type]}
-      <div class="notif-item" class:error={n.type === 'error'} class:success={n.type === 'success'}>
+{#if ui.toasts.length > 0}
+  <div class="notif-panel" role="status" aria-live="polite">
+    {#each ui.toasts as n (n.id)}
+      {const Icon = $derived(iconMap[n.type])}
+      <div class={['notif-item', { error: n.type === 'error', success: n.type === 'success' }]}>
         {#if Icon}
           <span class="notif-icon"><Icon size={14} /></span>
         {/if}
         <span class="notif-msg">{n.message}</span>
-        <button class="notif-dismiss" onclick={() => ui.dismissNotification(n.id)}>
+        <button class="notif-dismiss" aria-label="Dismiss" onclick={() => ui.dismissNotification(n.id)}>
           <X size={12} />
         </button>
       </div>
@@ -28,13 +28,14 @@
     top: var(--topbar-height);
     right: 12px;
     width: 300px;
+    max-width: calc(100vw - 24px);
     max-height: 300px;
     overflow-y: auto;
     background: var(--bg-panel);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
-    z-index: 500;
+    z-index: 1100;
     padding: 4px 0;
   }
   .notif-item {

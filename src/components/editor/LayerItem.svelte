@@ -1,16 +1,20 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { Eye, Lock } from 'lucide-svelte';
+  import { ChevronDown, ChevronRight, CornerLeftDown, Eye, Folder, Lock, SlidersHorizontal, Type } from '@lucide/svelte';
+  import { drawLayerThumbnail } from '../../lib/layers/layerThumbnail';
+  import { runAction } from '../../services/actions';
   import ContextMenu from './ContextMenu.svelte';
   import type { Layer } from '../../types/editor';
 
-  let { layer, oncontextmenu }: { layer: Layer; oncontextmenu?: (e: MouseEvent, layerId: string) => void } = $props();
+  let { layer, depth = 0, oncontextmenu }: { layer: Layer; depth?: number; oncontextmenu?: (e: MouseEvent, layerId: string) => void } = $props();
 
   let ctxMenu = $state<{ x: number; y: number } | null>(null);
   let thumbCanvas: HTMLCanvasElement | undefined = $state();
   let isDragging = $state(false);
-  let dropPosition = $state<'before' | 'after' | null>(null);
+  let dropPosition = $state<'before' | 'after' | 'inside' | null>(null);
+  let renaming = $state(false);
+  let nameInput: HTMLInputElement | undefined = $state();
 
   function onDragStart(e: DragEvent) {
     isDragging = true;
@@ -27,8 +31,9 @@
     e.preventDefault();
     e.dataTransfer!.dropEffect = 'move';
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    dropPosition = e.clientY < midY ? 'before' : 'after';
+    const at = (e.clientY - rect.top) / rect.height;
+    // The middle of a group takes the layer in.
+    dropPosition = layer.type === 'group' && at > 0.3 && at < 0.7 ? 'inside' : at < 0.5 ? 'before' : 'after';
   }
 
   function onDragLeave() {
@@ -40,7 +45,7 @@
     isDragging = false;
     const dragLayerId = e.dataTransfer!.getData('text/plain');
     if (dragLayerId && dragLayerId !== layer.id && dropPosition) {
-      editor.reorderLayer(dragLayerId, layer.id, dropPosition === 'before' ? 'after' : 'before');
+      editor.reorderLayer(dragLayerId, layer.id, dropPosition === 'inside' ? 'inside' : dropPosition === 'before' ? 'after' : 'before');
     }
     dropPosition = null;
   }
@@ -53,7 +58,7 @@
   function handleContextMenu(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    editor.selectLayer(layer.id);
+    if (!editor.selectedIds.includes(layer.id)) editor.selectLayer(layer.id);
     if (oncontextmenu) {
       oncontextmenu(e, layer.id);
     } else {
@@ -64,22 +69,34 @@
   function handleCtxAction(action: string) {
     ctxMenu = null;
     switch (action) {
-      case 'rename': handleRename(); break;
+      case 'rename': renaming = true; break;
       case 'duplicate': editor.duplicateLayer(layer.id); break;
       case 'delete': editor.deleteLayer(layer.id); break;
+      case 'lock': editor.toggleLayerLock(layer.id); break;
       case 'visibility': editor.toggleLayerVisibility(layer.id); break;
       case 'move-up': editor.moveLayerUp(layer.id); break;
       case 'move-down': editor.moveLayerDown(layer.id); break;
       case 'blending-options': openBlendingOptions(); break;
       case 'round-corners': handleRoundCorners(); break;
+      default: runAction(action);
     }
   }
 
-  async function handleRename() {
-    const name = await modals.showInput({ title: 'Rename Layer', value: layer.name, placeholder: 'Layer name' });
-    if (name !== null && name.trim()) {
-      editor.renameLayer(layer.id, name.trim());
-    }
+  function finishRename(save: boolean) {
+    const name = nameInput?.value.trim();
+    if (!renaming) return;
+    renaming = false;
+    if (save && name && name !== layer.name) editor.renameLayer(layer.id, name);
+  }
+
+  function select(e: MouseEvent | KeyboardEvent) {
+    editor.selectLayer(layer.id, e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : undefined);
+  }
+
+  /** Double click opens what the layer is made of: an adjustment, text, or its blending options. */
+  function open() {
+    editor.selectLayer(layer.id);
+    runAction('edit-layer');
   }
 
   function openBlendingOptions() {
@@ -98,33 +115,11 @@
   }
 
   $effect(() => {
-    const _ = [editor.layerCanvases, editor.activeLayerId, layer.id];
-    if (!thumbCanvas) return;
-    const canvas = thumbCanvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    canvas.width = 28;
-    canvas.height = 28;
-    ctx.clearRect(0, 0, 28, 28);
-
-    const checkSize = 4;
-    for (let y = 0; y < 28; y += checkSize) {
-      for (let x = 0; x < 28; x += checkSize) {
-        ctx.fillStyle = ((x / checkSize + y / checkSize) % 2 === 0) ? '#555' : '#444';
-        ctx.fillRect(x, y, checkSize, checkSize);
-      }
-    }
-
-    if (layer.type === 'adjustment') {
-      ctx.fillStyle = 'rgba(124, 92, 235, 0.2)';
-      ctx.fillRect(0, 0, 28, 28);
-    } else {
-      const layerCanvas = editor.getLayerCanvas(layer.id);
-      if (layerCanvas && layerCanvas.width > 0 && layerCanvas.height > 0) {
-        ctx.drawImage(layerCanvas, 0, 0, 28, 28);
-      }
-    }
+    void editor.contentVersion;
+    if (thumbCanvas) drawLayerThumbnail(thumbCanvas, layer, editor.getLayerCanvas(layer.id), editor.canvas.width, editor.canvas.height);
   });
+
+  $effect(() => { if (renaming) nameInput?.select(); });
 
   const typeColors: Record<string, string> = {
     adjustment: '#7C5CEB',
@@ -132,34 +127,37 @@
     group: '#22C55E',
   };
 
-  const layerMenuItems = [
+  const layerMenuItems = $derived([
     { label: 'Rename Layer', action: 'rename' },
     { label: 'Duplicate Layer', action: 'duplicate' },
     { label: '', action: '', type: 'separator' as const },
     { label: 'Blending Options...', action: 'blending-options' },
     { label: 'Round Corners...', action: 'round-corners' },
     { label: '', action: '', type: 'separator' as const },
+    ...(layer.type === 'adjustment' ? [{ label: 'Edit Adjustment...', action: 'edit-layer' }] : []),
+    ...(layer.text ? [{ label: 'Edit Text', action: 'edit-layer' }, { label: 'Rasterize Layer', action: 'rasterize' }] : []),
+    { label: 'Group Layers', action: 'group' },
+    ...(layer.type === 'group' ? [{ label: 'Ungroup Layers', action: 'ungroup' }] : []),
+    { label: layer.clipped ? 'Release Clipping Mask' : 'Create Clipping Mask', action: 'clipping-mask' },
+    { label: '', action: '', type: 'separator' as const },
     { label: 'Hide/Show', action: 'visibility' },
+    { label: 'Lock/Unlock', action: 'lock' },
     { label: '', action: '', type: 'separator' as const },
     { label: 'Move Up', action: 'move-up' },
     { label: 'Move Down', action: 'move-down' },
     { label: '', action: '', type: 'separator' as const },
     { label: 'Delete Layer', action: 'delete', danger: true },
-  ];
+  ]);
 </script>
 
 <div
-  class="layer-item"
-  class:active={editor.activeLayerId === layer.id}
-  class:hidden={!layer.visible}
-  class:dragging={isDragging}
-  class:drop-above={dropPosition === 'before'}
-  class:drop-below={dropPosition === 'after'}
-  onclick={() => editor.selectLayer(layer.id)}
+  class={['layer-item', { active: editor.activeLayerId === layer.id, selected: editor.selectedIds.includes(layer.id), hidden: !editor.isShown(layer), dragging: isDragging, 'drop-above': dropPosition === 'before', 'drop-below': dropPosition === 'after', 'drop-inside': dropPosition === 'inside' }]}
+  style={depth ? `padding-left:${8 + depth * 12}px` : undefined}
+  onclick={select}
   oncontextmenu={handleContextMenu}
-  ondblclick={openBlendingOptions}
-  onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') editor.selectLayer(layer.id); }}
-  draggable="true"
+  ondblclick={open}
+  onkeydown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(e); } }}
+  draggable={!renaming}
   ondragstart={onDragStart}
   ondragend={onDragEnd}
   ondragover={onDragOver}
@@ -168,30 +166,43 @@
   role="button"
   tabindex="0"
 >
-  <button class="visibility-btn" onclick={toggleVisibility} title={layer.visible ? 'Hide' : 'Show'}>
-    <span class="eye-wrap" class:dimmed={!layer.visible}>
+  <button class="visibility-btn" onclick={toggleVisibility} ondblclick={(e) => e.stopPropagation()} title={layer.visible ? 'Hide' : 'Show'}>
+    <span class={['eye-wrap', { dimmed: !layer.visible }]}>
       <Eye size={12} />
     </span>
   </button>
 
+  {#if layer.type === 'group'}
+    <button class="fold-btn" title={layer.collapsed ? 'Unfold group' : 'Fold group'} aria-label={layer.collapsed ? 'Unfold group' : 'Fold group'}
+      onclick={(e) => { e.stopPropagation(); editor.toggleCollapsed(layer.id); }} ondblclick={(e) => e.stopPropagation()}>
+      {#if layer.collapsed}<ChevronRight size={12} />{:else}<ChevronDown size={12} />{/if}
+    </button>
+  {/if}
+  {#if layer.clipped}<span class="mask-thumb" title="Clipped to the layer below"><CornerLeftDown size={11} /></span>{/if}
+
   <div class="layer-thumbnail" style="border-left: 2px solid {typeColors[layer.type] || '#3B82F6'}">
-    <canvas bind:this={thumbCanvas} width="28" height="28"></canvas>
+    {#if layer.type === 'group'}<Folder size={14} />
+    {:else if layer.type === 'adjustment'}<SlidersHorizontal size={14} />
+    {:else}<canvas bind:this={thumbCanvas} width="28" height="28"></canvas>{/if}
   </div>
 
-  <span class="layer-name">{layer.name}</span>
-
-  {#if layer.type === 'adjustment'}
-    <div class="mask-thumb">
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="4"/></svg>
-    </div>
+  {#if renaming}
+    <!-- svelte-ignore a11y_autofocus -->
+    <input bind:this={nameInput} class="name-input" aria-label="Layer name" value={layer.name} autofocus
+      onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()} onblur={() => finishRename(true)}
+      onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter') finishRename(true); if (e.key === 'Escape') finishRename(false); }} />
+  {:else}
+    <span class="layer-name" title="Double-click to rename" role="presentation" ondblclick={(e) => { e.stopPropagation(); renaming = true; }}>{layer.name}</span>
   {/if}
+
+  {#if layer.text}<span class="mask-thumb" title="Editable text"><Type size={10} /></span>{/if}
 
   {#if layer.cornerRadius > 0}
     <span class="corner-badge" title="Rounded corners: {layer.cornerRadius}px">R</span>
   {/if}
 
   {#if layer.mask}
-    <button class="mask-edit-btn" class:editing={editor.editingMaskLayerId === layer.id}
+    <button class={['mask-edit-btn', { editing: editor.editingMaskLayerId === layer.id }]}
       title={editor.editingMaskLayerId === layer.id ? 'Stop editing mask' : 'Edit mask'}
       onclick={(e) => { e.stopPropagation();
         if (editor.editingMaskLayerId === layer.id) editor.stopMaskEditing();
@@ -204,7 +215,8 @@
   <button class="fx-btn" title="Blending Options" onclick={(e) => { e.stopPropagation(); openBlendingOptions(); }}>fx</button>
 
   {#if layer.locked}
-    <span class="lock-icon-wrap"><Lock size={10} /></span>
+    <button class="lock-icon-wrap" title="Unlock layer" aria-label="Unlock layer" ondblclick={(e) => e.stopPropagation()}
+      onclick={(e) => { e.stopPropagation(); editor.toggleLayerLock(layer.id); }}><Lock size={10} /></button>
   {/if}
 </div>
 
@@ -217,6 +229,11 @@
   .layer-item { display: flex; align-items: center; gap: 6px; padding: 4px 8px; width: 100%; text-align: left; color: var(--text-secondary); transition: all 0.1s; border-left: 2px solid transparent; }
   .layer-item:hover { background: var(--bg-elevated); }
   .layer-item.active { background: var(--accent-dim); border-left-color: var(--accent); color: var(--text-primary); }
+  .layer-item.selected:not(.active) { background: var(--accent-dim); color: var(--text-primary); }
+  .layer-item.drop-inside { box-shadow: inset 0 0 0 2px var(--accent); }
+  .fold-btn { display: flex; padding: 0; color: var(--text-muted); flex-shrink: 0; }
+  .fold-btn:hover { color: var(--text-primary); }
+  .name-input { font-size: 11px; flex: 1; min-width: 0; height: 20px; padding: 0 4px; background: var(--bg-secondary); border: 1px solid var(--accent); border-radius: 3px; color: var(--text-primary); outline: none; }
   .layer-item.hidden { opacity: 0.4; }
   .layer-item.dragging { opacity: 0.4; }
   .layer-item.drop-above { border-top: 2px solid var(--accent); }
@@ -227,7 +244,7 @@
   .layer-thumbnail canvas { display: block; width: 28px; height: 28px; border-radius: 3px; }
   .layer-name { font-size: 11px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mask-thumb { color: var(--text-muted); display: flex; flex-shrink: 0; }
-  .lock-icon-wrap { color: var(--text-muted); display: flex; flex-shrink: 0; }
+  .lock-icon-wrap { padding: 0; color: var(--text-muted); display: flex; flex-shrink: 0; }
   .eye-wrap { display: flex; color: var(--text-muted); }
   .eye-wrap.dimmed { opacity: 0.3; }
   .fx-btn { font-size: 9px; font-weight: 700; font-style: italic; color: var(--text-muted); padding: 1px 4px; border-radius: 3px; flex-shrink: 0; line-height: 1; }

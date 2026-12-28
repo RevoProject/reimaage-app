@@ -12,6 +12,7 @@ interface SavedState {
   adjustmentsOpen: boolean;
   layersOpen: boolean;
   bottomBarOpen: boolean;
+  historyOpen?: boolean;
   loadedFonts: string[];
 }
 
@@ -24,7 +25,14 @@ export function saveState(state: SavedState): void {
 export function loadState(): SavedState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw || raw.length > 1_000_000) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object') return null;
+    const state = value as Partial<SavedState>;
+    if (typeof state.activeTool !== 'string' || typeof state.fgColor !== 'string' || typeof state.bgColor !== 'string' ||
+        !state.toolOptions || typeof state.toolOptions !== 'object' || !Array.isArray(state.loadedFonts) ||
+        state.loadedFonts.some(font => typeof font !== 'string' || font.length > 200)) return null;
+    return state as SavedState;
   } catch {
     return null;
   }

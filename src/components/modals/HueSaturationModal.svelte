@@ -1,57 +1,49 @@
 <script lang="ts">
-  import { editor } from '../../stores/editor.svelte';
+  import { untrack } from 'svelte';
+  import { startAdjustment, type AdjustmentSession } from '../../services/effectSession';
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
   let hue = $state(0);
   let saturation = $state(0);
   let lightness = $state(0);
   let preview = $state(true);
-  
-  let originalHue = $state(0);
-  let originalSat = $state(0);
-  let originalLight = $state(0);
+  let session: AdjustmentSession | null = null;
 
   $effect(() => {
-    if (modals.hueSatOpen) {
-      const adj = editor.layers.find(l => l.id === editor.activeLayerId)?.adjustments;
-      hue = adj?.hue ?? 0;
-      saturation = adj?.saturation ?? 0;
-      lightness = adj?.lightness ?? 0;
-      originalHue = hue;
-      originalSat = saturation;
-      originalLight = lightness;
+    if (!modals.hueSatOpen) return;
+    untrack(() => {
+      session = startAdjustment('Hue/Saturation');
+      const adj = session.original;
+      hue = adj.hue ?? 0;
+      saturation = adj.saturation ?? 0;
+      lightness = adj.lightness ?? 0;
       preview = true;
-    }
+    });
+    return () => { session = null; };
   });
 
-  $effect(() => {
-    if (preview && modals.hueSatOpen) {
-      editor.adjustLayer(editor.activeLayerId, 'hue', hue);
-      editor.adjustLayer(editor.activeLayerId, 'saturation', saturation);
-      editor.adjustLayer(editor.activeLayerId, 'lightness', lightness);
-    } else if (!preview && modals.hueSatOpen) {
-      editor.adjustLayer(editor.activeLayerId, 'hue', originalHue);
-      editor.adjustLayer(editor.activeLayerId, 'saturation', originalSat);
-      editor.adjustLayer(editor.activeLayerId, 'lightness', originalLight);
-    }
-  });
+  const values = () => ({ hue, saturation, lightness });
+
+  function update() {
+    if (preview) session?.set(values());
+    else session?.reset();
+  }
 
   function handleOk() {
-    editor.pushHistory();
+    if (!preview) session?.set(values());
+    session?.commit();
     modals.hueSatOpen = false;
   }
 
   function handleCancel() {
-    editor.adjustLayer(editor.activeLayerId, 'hue', originalHue);
-    editor.adjustLayer(editor.activeLayerId, 'saturation', originalSat);
-    editor.adjustLayer(editor.activeLayerId, 'lightness', originalLight);
+    session?.cancel();
     modals.hueSatOpen = false;
   }
 
   function close() { handleCancel(); }
 
-  function reset() { hue = 0; saturation = 0; lightness = 0; }
+  function reset() { hue = 0; saturation = 0; lightness = 0; update(); }
 </script>
 
 {#if modals.hueSatOpen}
@@ -63,22 +55,22 @@
       </div>
       <div class="modal-body">
         <div class="field">
-          <label>Hue: <span class="val">{hue}°</span></label>
-          <input type="range" min="-180" max="180" value={hue}
-            oninput={(e) => hue = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="hue-range">Hue: <span class="val">{hue}°</span></label>
+          <input id="hue-range" type="range" min="-180" max="180" value={hue}
+            oninput={(e) => { hue = parseInt(e.currentTarget.value); update(); }} />
         </div>
         <div class="field">
-          <label>Saturation: <span class="val">{saturation}</span></label>
-          <input type="range" min="-100" max="100" value={saturation}
-            oninput={(e) => saturation = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="saturation-range">Saturation: <span class="val">{saturation}</span></label>
+          <input id="saturation-range" type="range" min="-100" max="100" value={saturation}
+            oninput={(e) => { saturation = parseInt(e.currentTarget.value); update(); }} />
         </div>
         <div class="field">
-          <label>Lightness: <span class="val">{lightness}</span></label>
-          <input type="range" min="-100" max="100" value={lightness}
-            oninput={(e) => lightness = parseInt((e.target as HTMLInputElement).value)} />
+          <label for="lightness-range">Lightness: <span class="val">{lightness}</span></label>
+          <input id="lightness-range" type="range" min="-100" max="100" value={lightness}
+            oninput={(e) => { lightness = parseInt(e.currentTarget.value); update(); }} />
         </div>
         <label class="checkbox-label">
-          <input type="checkbox" bind:checked={preview} />
+          <input type="checkbox" checked={preview} onchange={(e) => { preview = e.currentTarget.checked; update(); }} />
           Preview
         </label>
       </div>

@@ -1,44 +1,41 @@
 <script lang="ts">
-  import { editor } from '../../stores/editor.svelte';
+  import { untrack } from 'svelte';
+  import { startAdjustment, type AdjustmentSession } from '../../services/effectSession';
   import { modals } from '../../stores/modals.svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
 
   let brightness = $state(0);
   let contrast = $state(0);
   let preview = $state(true);
-  
-  let originalBrightness = $state(0);
-  let originalContrast = $state(0);
+  let session: AdjustmentSession | null = null;
 
   $effect(() => {
-    if (modals.brightnessOpen) {
-      const adj = editor.layers.find(l => l.id === editor.activeLayerId)?.adjustments;
-      brightness = adj?.brightness ?? 0;
-      contrast = adj?.contrast ?? 0;
-      originalBrightness = brightness;
-      originalContrast = contrast;
+    if (!modals.brightnessOpen) return;
+    untrack(() => {
+      session = startAdjustment('Brightness/Contrast');
+      const adj = session.original;
+      brightness = adj.brightness ?? 0;
+      contrast = adj.contrast ?? 0;
       preview = true;
-    }
+    });
+    return () => { session = null; };
   });
 
-  $effect(() => {
-    if (preview && modals.brightnessOpen) {
-      editor.adjustLayer(editor.activeLayerId, 'brightness', brightness);
-      editor.adjustLayer(editor.activeLayerId, 'contrast', contrast);
-    } else if (!preview && modals.brightnessOpen) {
-      editor.adjustLayer(editor.activeLayerId, 'brightness', originalBrightness);
-      editor.adjustLayer(editor.activeLayerId, 'contrast', originalContrast);
-    }
-  });
+  const values = () => ({ brightness, contrast });
+
+  function update() {
+    if (preview) session?.set(values());
+    else session?.reset();
+  }
 
   function handleOk() {
-    editor.pushHistory();
+    if (!preview) session?.set(values());
+    session?.commit();
     modals.brightnessOpen = false;
   }
 
   function handleCancel() {
-    editor.adjustLayer(editor.activeLayerId, 'brightness', originalBrightness);
-    editor.adjustLayer(editor.activeLayerId, 'contrast', originalContrast);
+    session?.cancel();
     modals.brightnessOpen = false;
   }
 
@@ -47,6 +44,7 @@
   function reset() {
     brightness = 0;
     contrast = 0;
+    update();
   }
 </script>
 
@@ -59,17 +57,17 @@
       </div>
       <div class="modal-body">
         <div class="field">
-          <label>Brightness: <span class="val">{brightness}</span></label>
-          <input type="range" min="-100" max="100" value={brightness}
-            oninput={(e) => { brightness = parseInt((e.target as HTMLInputElement).value); }} />
+          <label for="brightness-range">Brightness: <span class="val">{brightness}</span></label>
+          <input id="brightness-range" type="range" min="-100" max="100" value={brightness}
+            oninput={(e) => { brightness = parseInt((e.target as HTMLInputElement).value); update(); }} />
         </div>
         <div class="field">
-          <label>Contrast: <span class="val">{contrast}</span></label>
-          <input type="range" min="-100" max="100" value={contrast}
-            oninput={(e) => { contrast = parseInt((e.target as HTMLInputElement).value); }} />
+          <label for="contrast-range">Contrast: <span class="val">{contrast}</span></label>
+          <input id="contrast-range" type="range" min="-100" max="100" value={contrast}
+            oninput={(e) => { contrast = parseInt((e.target as HTMLInputElement).value); update(); }} />
         </div>
         <label class="checkbox-label">
-          <input type="checkbox" bind:checked={preview} />
+          <input type="checkbox" checked={preview} onchange={(e) => { preview = e.currentTarget.checked; update(); }} />
           Preview
         </label>
       </div>

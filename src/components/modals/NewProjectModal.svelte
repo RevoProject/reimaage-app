@@ -1,20 +1,35 @@
 <script lang="ts">
   import { editor } from '../../stores/editor.svelte';
   import { modals } from '../../stores/modals.svelte';
-  import { X, Link, Unlink } from 'lucide-svelte';
+  import { X, Link, Unlink } from '@lucide/svelte';
+  import { confirmDiscard } from '../../services/actions';
+  import { isValidSize } from '../../services/imageUtils';
   import ColorPicker from '../editor/ColorPicker.svelte';
 
   let name = $state('New Project');
   let width = $state(1280);
   let height = $state(720);
-  let background = $state('#ffffff');
+  let background = $state<'#ffffff' | 'transparent' | 'custom'>('#ffffff');
+  let customColor = $state('#000000');
   let lockAspect = $state(true);
   let aspectRatio = $state(1280 / 720);
   let dpi = $state(72);
+  let fileFormat = $state<'psd' | 'reevimg'>('psd');
   let activeCategory = $state('Screen');
-  let colorMode = $state('RGB');
-  let bitDepth = $state('8 bit');
-  let profile = $state('sRGB');
+  let units = $state<'px' | 'in' | 'mm'>('px');
+
+  // Width and height are always kept in pixels; units only change how they are entered.
+  const pixelsPerUnit = $derived(units === 'px' ? 1 : units === 'in' ? dpi : dpi / 25.4);
+  const inUnits = (px: number) => Math.round((px / pixelsPerUnit) * 100) / 100;
+  const toPixels = (e: Event) => Math.round((parseFloat((e.target as HTMLInputElement).value) || 0) * pixelsPerUnit);
+  const color = $derived(background === 'custom' ? customColor : background);
+
+  function setDpi(value: number) {
+    if (!(value >= 1)) return;
+    // A size given in inches or millimeters stays the same on paper.
+    if (units !== 'px') { width = Math.round((width * value) / dpi); height = Math.round((height * value) / dpi); }
+    dpi = value;
+  }
 
   interface Preset {
     label: string;
@@ -89,7 +104,7 @@
   }
 
   function onWidthInput(e: Event) {
-    const v = parseInt((e.target as HTMLInputElement).value) || 0;
+    const v = toPixels(e);
     width = v;
     if (lockAspect) height = Math.round(v / aspectRatio);
     selectedPreset = null;
@@ -97,18 +112,17 @@
   }
 
   function onHeightInput(e: Event) {
-    const v = parseInt((e.target as HTMLInputElement).value) || 0;
+    const v = toPixels(e);
     height = v;
     if (lockAspect) width = Math.round(v * aspectRatio);
     selectedPreset = null;
     activeCategory = 'Custom';
   }
 
-  function apply() {
-    let bg = background;
-    if (bg === 'transparent') bg = 'transparent';
-    else if (bg === 'custom') bg = '#000000';
-    editor.setProject(name, width, height, bg);
+  async function apply() {
+    if (!isValidSize(width, height) || !(await confirmDiscard())) return;
+    editor.setProject(name.trim() || 'Untitled', width, height, color);
+    editor.projectFormat = fileFormat;
     modals.newProjectOpen = false;
   }
 
@@ -123,7 +137,7 @@
   let customThumbStyle = $derived.by(() => {
     const maxDim = 80;
     const scale = maxDim / Math.max(width || 1, height || 1);
-    return `width:${Math.max(8, Math.round(width * scale))}px;height:${Math.max(8, Math.round(height * scale))}px;background:${background === 'transparent' ? 'repeating-conic-gradient(#555 0% 25%, #333 0% 50%) 50% / 8px 8px' : background};`;
+    return `width:${Math.max(8, Math.round(width * scale))}px;height:${Math.max(8, Math.round(height * scale))}px;background:${color === 'transparent' ? 'repeating-conic-gradient(#555 0% 25%, #333 0% 50%) 50% / 8px 8px' : color};`;
   });
 </script>
 
@@ -138,7 +152,7 @@
         <div class="presets-panel">
           <div class="cat-tabs">
             {#each categories as cat}
-              <button class="cat-tab" class:active={activeCategory === cat} onclick={() => { activeCategory = cat; if (cat === 'Custom') selectedPreset = null; }}>
+              <button class={['cat-tab', { active: activeCategory === cat }]} onclick={() => { activeCategory = cat; if (cat === 'Custom') selectedPreset = null; }}>
                 {cat}
               </button>
             {/each}
@@ -154,7 +168,7 @@
               </div>
             {:else}
               {#each presetMap[activeCategory] || [] as p}
-                <button class="preset-card" class:selected={selectedPreset === p.label} onclick={() => selectPreset(p)}>
+                <button class={['preset-card', { selected: selectedPreset === p.label }]} onclick={() => selectPreset(p)}>
                   <div class="preset-thumb">
                     <div class="preset-shape" style={thumbStyle(p)}></div>
                   </div>
@@ -171,29 +185,36 @@
             <label for="np-name">Name</label>
             <input id="np-name" type="text" bind:value={name} />
           </div>
+          <div class="field">
+            <label for="np-format">File format</label>
+            <select id="np-format" class="sm-select" bind:value={fileFormat}>
+              <option value="psd">Photoshop (.psd)</option>
+              <option value="reevimg">ReImaage (.reevimg)</option>
+            </select>
+          </div>
           <div class="field-row">
             <div class="field">
               <label for="np-width">Width</label>
-              <input id="np-width" type="number" min="1" max="10000" value={width} oninput={onWidthInput} />
+              <input id="np-width" type="number" min="0" step={units === 'px' ? 1 : 0.01} value={inUnits(width)} oninput={onWidthInput} />
             </div>
-            <button class="lock-btn" class:active={lockAspect} onclick={() => lockAspect = !lockAspect} title="Lock aspect ratio">
+            <button class={['lock-btn', { active: lockAspect }]} onclick={() => lockAspect = !lockAspect} title="Lock aspect ratio">
               {#if lockAspect}<Link size={14} />{:else}<Unlink size={14} />{/if}
             </button>
             <div class="field">
               <label for="np-height">Height</label>
-              <input id="np-height" type="number" min="1" max="10000" value={height} oninput={onHeightInput} />
+              <input id="np-height" type="number" min="0" step={units === 'px' ? 1 : 0.01} value={inUnits(height)} oninput={onHeightInput} />
             </div>
           </div>
 
           <div class="field-row">
             <div class="field small">
               <label for="np-dpi">DPI</label>
-              <input id="np-dpi" type="number" min="1" max="1200" bind:value={dpi} />
+              <input id="np-dpi" type="number" min="1" max="1200" value={dpi} onchange={(e) => setDpi(parseInt(e.currentTarget.value))} />
             </div>
             <div class="field small">
               <!-- svelte-ignore a11y_label_has_associated_control -->
               <label>Units</label>
-              <select class="sm-select"><option>Pixels</option><option>Inches</option><option>Millimeters</option></select>
+              <select class="sm-select" aria-label="Units" bind:value={units}><option value="px">Pixels</option><option value="in">Inches</option><option value="mm">Millimeters</option></select>
             </div>
           </div>
 
@@ -207,7 +228,7 @@
                 <option value="custom">Custom Color</option>
               </select>
               {#if background !== 'transparent'}
-                <ColorPicker value={background === 'custom' ? '#000000' : background} onchange={(v) => background = v} />
+                <ColorPicker value={color} onchange={(v) => { customColor = v; background = 'custom'; }} />
               {/if}
             </div>
           </div>
@@ -216,27 +237,27 @@
             <div class="field">
               <!-- svelte-ignore a11y_label_has_associated_control -->
               <label>Mode</label>
-              <select class="sm-select" bind:value={colorMode}>
-                <option>RGB</option><option>CMYK</option><option>Grayscale</option>
+              <select class="sm-select" aria-label="Color mode" title="Only RGB is supported">
+                <option>RGB</option><option disabled>CMYK</option><option disabled>Grayscale</option>
               </select>
             </div>
             <div class="field">
               <!-- svelte-ignore a11y_label_has_associated_control -->
               <label></label>
-              <select class="sm-select" bind:value={bitDepth}>
-                <option>8 bit</option><option>16 bit</option><option>32 bit</option>
+              <select class="sm-select" aria-label="Bit depth" title="Only 8 bits per channel are supported">
+                <option>8 bit</option><option disabled>16 bit</option><option disabled>32 bit</option>
               </select>
             </div>
             <div class="field">
               <!-- svelte-ignore a11y_label_has_associated_control -->
               <label>Profile</label>
-              <select class="sm-select" bind:value={profile}>
-                <option>sRGB</option><option>Adobe RGB</option><option>Display P3</option>
+              <select class="sm-select" aria-label="Color profile" title="Only sRGB is supported">
+                <option>sRGB</option><option disabled>Adobe RGB</option><option disabled>Display P3</option>
               </select>
             </div>
           </div>
 
-          <button class="create-btn" onclick={apply}>Create</button>
+          <button class="create-btn" onclick={apply} disabled={!isValidSize(width, height)}>Create</button>
         </div>
       </div>
     </div>
@@ -288,6 +309,7 @@
   .sm-select { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 6px; color: var(--text-primary); font-size: 12px; outline: none; width: 100%; cursor: pointer; }
   .sm-select:focus { border-color: var(--accent); }
   .create-btn { width: 100%; padding: 8px 0; border-radius: var(--radius-md); background: var(--accent); color: white; font-size: 13px; font-weight: 600; margin-top: auto; flex-shrink: 0; }
+  .create-btn:disabled { opacity: 0.5; }
   .create-btn:hover { background: var(--accent-strong); }
 
   @media (max-width: 640px) {

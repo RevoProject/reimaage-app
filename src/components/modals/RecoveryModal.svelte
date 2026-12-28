@@ -1,35 +1,30 @@
 <script lang="ts">
   import { modals } from '../../stores/modals.svelte';
+  import { ui } from '../../stores/ui.svelte';
   import { editor } from '../../stores/editor.svelte';
   import { deserializeProject } from '../../services/projectSerializer';
   import { clearRecoveryData } from '../../lib/persistence/projectRecovery';
 
-  let { recoveryData }: { recoveryData: string } = $props();
-  let visible = $state(true);
-
-  function restore() {
+  async function restore() {
+    modals.recoveryOpen = false;
     try {
-      const data = deserializeProject(recoveryData);
-      editor.loadProject(data);
+      await editor.loadProject(deserializeProject(modals.recoveryData));
+      editor.markModified();
     } catch (e) {
       console.error('Recovery failed:', e);
+      ui.notify('The unsaved project could not be recovered.', 'error');
     }
-    visible = false;
-    modals.recoveryOpen = false;
-    clearRecoveryData();
   }
 
   function discard() {
-    visible = false;
     modals.recoveryOpen = false;
     clearRecoveryData();
   }
 </script>
 
-{#if visible && modals.recoveryOpen}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
+{#if modals.recoveryOpen}
   <div class="modal-overlay" role="presentation">
-    <div class="modal" onclick={(e) => e.stopPropagation()} role="dialog" aria-label="Recovery">
+    <div class="modal" role="dialog" aria-label="Recovery" tabindex="-1">
       <div class="modal-header">
         <h2>Unsaved Project Found</h2>
       </div>
